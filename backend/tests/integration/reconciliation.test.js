@@ -68,11 +68,15 @@ test('migrations, payment delivery and recovery', async t => {
   // Available and ledger balances may differ when funds are on hold.
   await query('UPDATE wallets SET ledger_balance_ngn=balance_ngn+10 WHERE user_id=$1', [owner]);
   const activation = await intent('activateDigitalBox');
-  assert.equal((await reconcile(activation,owner)).status,'credited');
+  const pending = await Promise.all([reconcile(activation,owner), reconcile(activation), reconcile(activation,owner)]);
+  assert.equal(pending[0].status, 'credited');
+  assert.deepEqual(pending[0], pending[1]);
+  assert.deepEqual(pending[0], pending[2]);
   await query("INSERT INTO proof_of_address_certificates (user_id,certificate_serial,expires_at) VALUES ($1,'sample',now()+interval '1 year')",[owner]);
   assert.equal((await reconcile(activation,owner)).status,'credited');
   const completed = await reconcile(activation,owner,true);
   assert.equal(completed.status,'completed');
+  assert.equal(completed.reason, undefined);
   assert.deepEqual(await reconcile(activation,owner,true),completed);
   for (const kind of ['renewDigitalBox','requestGroundTruth','riderRegistrationFee']) {
     if (kind === 'riderRegistrationFee') {
