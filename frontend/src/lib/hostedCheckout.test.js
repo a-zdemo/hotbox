@@ -82,26 +82,32 @@ describe('hosted checkout storage', () => {
   });
 });
 
-describe('payment resume actions', () => {
+describe('payment recovery', () => {
+  const reference = 'HBX-1';
   beforeEach(() => {
     sessionStorage.clear();
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    sessionStorage.setItem('hotbox_payment_return', JSON.stringify({ reference, status: 'success' }));
   });
-
-  it('resumes a digital box activation against the activation endpoint', async () => {
-    sessionStorage.setItem('hotbox_payment_intent', JSON.stringify({
-      reference: 'HBX-ACT',
-      amountNgn: 3500,
-      email: 'payer@example.com',
-      resume: { kind: 'activateDigitalBox' },
-      startedAt: 1
-    }));
-    apiFetch.mockResolvedValue({ ok: true, json: async () => ({ boxNumber: 'HBX-0042' }) });
-
-    const result = await runPaymentResume();
-
-    expect(result).toEqual({ kind: 'activateDigitalBox', ok: true, data: { boxNumber: 'HBX-0042' } });
-    expect(apiFetch).toHaveBeenCalledWith('/api/v1/customer/digital-box/activate', { method: 'POST' });
-    expect(readStoredIntent()).toBeNull();
+  it.each(['activateDigitalBox', 'renewDigitalBox', 'booking', 'riderRegistrationFee', 'requestGroundTruth'])(
+    'resumes %s by reference only after a lost response', async purpose => {
+      const result = { reference, purpose, status: 'completed', newBalance: 350 };
+      apiFetch.mockRejectedValueOnce(new Error('connection lost'))
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ ...result, status: 'credited' }) })
+        .mockResolvedValueOnce({ ok: true, json: async () => result });
+      await expect(runPaymentResume(reference)).rejects.toThrow('connection lost');
+      expect((await runPaymentResume(readPaymentReturn().reference)).status).toBe('credited');
+      expect(readPaymentReturn()?.reference).toBe(reference);
+      expect(await runPaymentResume(reference, true)).toEqual(result);
+      expect(apiFetch).toHaveBeenLastCalledWith('/api/v1/wallets/topup', {
+        method: 'POST', body: JSON.stringify({ gatewayReference: reference, retry: true })
+      });
+      expect(readPaymentReturn()).toBeNull();
+    }
+  );
+  it('preserves the marker for a mismatched receipt', async () => {
+    apiFetch.mockResolvedValue({ ok: true, json: async () => ({ status: 'completed', reference: 'other' }) });
+    await expect(runPaymentResume(reference)).rejects.toThrow();
+    expect(readPaymentReturn()?.reference).toBe(reference);
   });
 });

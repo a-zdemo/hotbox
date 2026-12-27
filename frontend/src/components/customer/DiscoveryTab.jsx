@@ -1,11 +1,10 @@
-import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
-import 'leaflet/dist/leaflet.css';
+import { lazy, Suspense } from 'react';
 import {
   AlertTriangle, ArrowRight, ArrowUpDown, Check, CheckCircle2, Crosshair,
   ExternalLink, Heart, MapPin, Plus, RefreshCw, Save, Search, ShieldCheck, Store, X
 } from 'lucide-react';
-import { InfoTooltip, MapRecenter, formatDistance, estimateTime } from './ui';
-
+import { InfoTooltip, formatDistance, estimateTime } from './ui';
+const HubMap = lazy(() => import('./HubMap'));
 export default function DiscoveryTab({ discovery, savedAddresses, savedHubs, setIsBookingOpen }) {
   const {
     hubSearchMode, setHubSearchMode, sortByProximity, setSortByProximity,
@@ -20,130 +19,19 @@ export default function DiscoveryTab({ discovery, savedAddresses, savedHubs, set
 
   return (
         <div className="space-y-4 sm:space-y-5">
-          {/* Action Header Banner */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#062419] text-white p-4 sm:p-6 rounded-2xl shadow-sm border border-emerald-900/80">
-            <div>
-              <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-900/80 text-emerald-300 border border-emerald-700/50 inline-flex items-center gap-1.5 shadow-xs max-w-full truncate">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                <span className="truncate">POWERED BY THE NEW NIPOST DIGITAL POSTCODE (NDAPS)</span>
-              </span>
-              <h1 className="text-lg sm:text-xl font-black mt-2 tracking-tight">Send &amp; Collect Parcels in Your Neighborhood</h1>
-              <p className="text-xs text-emerald-200/80 mt-1 max-w-xl leading-relaxed">
-                Drop off parcels at accredited local shops or hubs or schedule door-to-hub dispatch with single-use OTP handovers.
-              </p>
+          <section className="relative z-[1100] p-4 sm:p-5 rounded-2xl bg-[#062419] shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="hub-query" className="font-bold text-white text-base">
+                {hubSearchMode === 'sender' ? 'Origin address or postcode' : 'Recipient address or postcode'}
+              </label>
+              <button type="button" onClick={() => setIsBookingOpen(true)} className="rounded-xl bg-emerald-400 px-3 py-2 text-sm font-bold text-emerald-950 flex items-center gap-1">
+                <Plus className="w-4 h-4" /> Send a parcel
+              </button>
             </div>
-            <button
-              onClick={() => setIsBookingOpen(true)}
-              className="w-full sm:w-auto px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl text-xs font-black shadow-lg shadow-emerald-500/20 transition flex items-center justify-center gap-2 shrink-0 cursor-pointer"
-            >
-              <Plus className="w-4 h-4 stroke-[3]" />
-              <span>Book Parcel Dispatch</span>
-            </button>
-          </div>
-
-          {/* Mobile View Toggle Bar (Only visible on mobile/tablet screens < lg) */}
-          <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-200/90 rounded-xl border border-slate-300 lg:hidden shadow-2xs">
-            <button
-              type="button"
-              onClick={() => setMobileView('list')}
-              className={`py-2 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                mobileView === 'list'
-                  ? 'bg-[#062419] text-white shadow-xs'
-                  : 'text-slate-700 hover:text-slate-900'
-              }`}
-            >
-              <Store className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Accredited Hubs{hasEnteredLocation ? ` (${hubs.length})` : ''}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobileView('map')}
-              className={`py-2 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                mobileView === 'map'
-                  ? 'bg-[#062419] text-white shadow-xs'
-                  : 'text-slate-700 hover:text-slate-900'
-              }`}
-            >
-              <MapPin className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Map &amp; Coverage{hasEnteredLocation ? ` (${hubs.length})` : ''}</span>
-            </button>
-          </div>
-
-          {/* Unified Hub Search & Interactive Geofence Map */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-            {/* Left Panel: Clean Unified Hub Discovery Column */}
-            <div className={`${mobileView === 'list' ? 'flex' : 'hidden'} lg:flex lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-xs flex-col h-[560px] sm:h-[620px] lg:h-[660px] overflow-hidden`}>
-              {/* Top Compact Controls Header */}
-              <div className="p-3.5 sm:p-4 bg-slate-50/70 border-b border-slate-200/80 space-y-2.5 sm:space-y-3 shrink-0">
-                {/* Row 1: Segmented Mode Switcher & Sort Toggle */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="flex bg-slate-200/80 p-0.5 rounded-xl border border-slate-300/60 shadow-2xs w-full sm:w-auto">
-                    <button
-                      type="button"
-                      onClick={() => handleSwitchHubMode('sender')}
-                      className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                        hubSearchMode === 'sender'
-                          ? 'bg-[#062419] text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <MapPin className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Origin Drop-off</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSwitchHubMode('recipient')}
-                      className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                        hubSearchMode === 'recipient'
-                          ? 'bg-emerald-700 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <Crosshair className="w-3.5 h-3.5 text-emerald-300" />
-                      <span>Recipient Drop-off</span>
-                    </button>
-                  </div>
-
-                  {/* Mode explanation & Sort Button */}
-                  <div className="flex items-center justify-between sm:justify-end gap-1.5">
-                    <div className="flex items-center gap-1">
-                      <span className="text-[10px] text-slate-400 sm:hidden">Mode:</span>
-                      <InfoTooltip
-                        text={
-                          hubSearchMode === 'sender'
-                            ? 'Sender Mode: Ranks accredited partner hubs closest to your pickup/drop-off point.'
-                            : 'Recipient Mode: Ranks accredited partner collection hubs closest to your recipient destination.'
-                        }
-                        position="bottom"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextSort = !sortByProximity;
-                        setSortByProximity(nextSort);
-                        const sorted = [...hubs];
-                        if (nextSort) {
-                          sorted.sort((a, b) => (parseFloat(a.distanceKm) || 0) - (parseFloat(b.distanceKm) || 0));
-                        } else {
-                          sorted.sort((a, b) => (parseFloat(b.rating) || 0) - (parseFloat(a.rating) || 0));
-                        }
-                        setHubs(sorted);
-                      }}
-                      className="px-2.5 py-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-[11px] font-bold text-slate-700 shadow-2xs transition flex items-center gap-1 shrink-0 cursor-pointer"
-                    >
-                      <ArrowUpDown className="w-3 h-3 text-slate-400" />
-                      <span>{sortByProximity ? 'Closest' : 'Top Rated'}</span>
-                      <InfoTooltip text="Toggle sorting by straight-line distance or verified user rating." />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Row 2: Search Input Bar */}
                 <div className="relative">
                   <div className="relative flex items-center">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
-                    <input
+                    <input id="hub-query"
                       type="text"
                       value={hubSearchMode === 'sender' ? senderQuery : recipientQuery}
                       onChange={e => handleQueryChange(e.target.value, hubSearchMode)}
@@ -155,10 +43,10 @@ export default function DiscoveryTab({ discovery, savedAddresses, savedHubs, set
                       }}
                       placeholder={
                         hubSearchMode === 'sender'
-                          ? 'Search origin address or NDAPS...'
-                          : 'Search recipient delivery address or NDAPS...'
+                          ? 'Street or postcode'
+                          : 'Street or postcode'
                       }
-                      className="w-full pl-9 pr-20 sm:pr-24 py-2 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 focus:outline-none shadow-2xs transition"
+                      className="w-full pl-9 pr-20 sm:pr-24 py-3 bg-white border border-slate-300 rounded-xl text-base sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 focus:outline-none shadow-2xs transition"
                     />
                     {(((hubSearchMode === 'sender' ? senderQuery : recipientQuery) || '') || hasEnteredLocation) && (
                       <button
@@ -217,6 +105,104 @@ export default function DiscoveryTab({ discovery, savedAddresses, savedHubs, set
                       ))}
                     </div>
                   )}
+                </div>
+          </section>
+          {/* Mobile View Toggle Bar (Only visible on mobile/tablet screens < lg) */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-200/90 rounded-xl border border-slate-300 lg:hidden shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setMobileView('list')}
+              className={`py-2 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                mobileView === 'list'
+                  ? 'bg-[#062419] text-white shadow-xs'
+                  : 'text-slate-700 hover:text-slate-900'
+              }`}
+            >
+              <Store className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Accredited Hubs{hasEnteredLocation ? ` (${hubs.length})` : ''}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileView('map')}
+              className={`py-2 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                mobileView === 'map'
+                  ? 'bg-[#062419] text-white shadow-xs'
+                  : 'text-slate-700 hover:text-slate-900'
+              }`}
+            >
+              <MapPin className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Map &amp; Coverage{hasEnteredLocation ? ` (${hubs.length})` : ''}</span>
+            </button>
+          </div>
+
+          {/* Unified Hub Search & Interactive Geofence Map */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            {/* Left Panel: Clean Unified Hub Discovery Column */}
+            <div className={`${mobileView === 'list' ? 'flex' : 'hidden'} lg:flex lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-xs flex-col lg:h-[660px] overflow-hidden`}>
+              {/* Top Compact Controls Header */}
+              <div className="p-3.5 sm:p-4 bg-slate-50/70 border-b border-slate-200/80 space-y-2.5 sm:space-y-3 shrink-0">
+                {/* Row 1: Segmented Mode Switcher & Sort Toggle */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex bg-slate-200/80 p-0.5 rounded-xl border border-slate-300/60 shadow-2xs w-full sm:w-auto">
+                    <button
+                      type="button"
+                      aria-pressed={hubSearchMode === 'sender'} onClick={() => handleSwitchHubMode('sender')}
+                      className={`flex-1 sm:flex-initial px-2 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                        hubSearchMode === 'sender'
+                          ? 'bg-[#062419] text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <MapPin className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Origin</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={hubSearchMode !== 'sender'} onClick={() => handleSwitchHubMode('recipient')}
+                      className={`flex-1 sm:flex-initial px-2 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                        hubSearchMode === 'recipient'
+                          ? 'bg-emerald-700 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Crosshair className="w-3.5 h-3.5 text-emerald-300" />
+                      <span>Recipient</span>
+                    </button>
+                  </div>
+
+                  {/* Mode explanation & Sort Button */}
+                  <div className="flex items-center justify-between sm:justify-end gap-1.5">
+                    <div className="flex items-center gap-1">
+                      <span className="sr-only">Mode:</span>
+                      <InfoTooltip
+                        text={
+                          hubSearchMode === 'sender'
+                            ? 'Sender Mode: Ranks accredited partner hubs closest to your pickup/drop-off point.'
+                            : 'Recipient Mode: Ranks accredited partner collection hubs closest to your recipient destination.'
+                        }
+                        position="bottom"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextSort = !sortByProximity;
+                        setSortByProximity(nextSort);
+                        const sorted = [...hubs];
+                        if (nextSort) {
+                          sorted.sort((a, b) => (parseFloat(a.distanceKm) || 0) - (parseFloat(b.distanceKm) || 0));
+                        } else {
+                          sorted.sort((a, b) => (parseFloat(b.rating) || 0) - (parseFloat(a.rating) || 0));
+                        }
+                        setHubs(sorted);
+                      }}
+                      className="px-2.5 py-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-[11px] font-bold text-slate-700 shadow-2xs transition flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                      <span>{sortByProximity ? 'Closest' : 'Top Rated'}</span>
+                      <InfoTooltip text="Toggle sorting by straight-line distance or verified user rating." />
+                    </button>
+                  </div>
                 </div>
 
                 {/* Row 3: Quick Address & Hub Corridor Carousel (Single-line horizontal shortcut bar) */}
@@ -424,7 +410,7 @@ export default function DiscoveryTab({ discovery, savedAddresses, savedHubs, set
                   )}
                 </div>
               ) : (
-                <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5 bg-slate-50/40">
+                <div className="lg:flex-1 lg:overflow-y-auto p-3.5 space-y-2.5 bg-slate-50/40">
                   <div className="flex items-center justify-between px-1 text-[11px] font-bold text-slate-600">
                     <span className="flex items-center gap-1">
                       <span>Accredited Partner Hubs ({hubs.length})</span>
@@ -593,7 +579,7 @@ export default function DiscoveryTab({ discovery, savedAddresses, savedHubs, set
               </button>
 
               {/* Floating Geofence & Filter Status Pill */}
-              <div className="absolute top-3 right-3 z-[1000] bg-white/95 backdrop-blur-sm border border-slate-200/90 rounded-xl px-2.5 sm:px-3 py-1 sm:py-1.5 shadow-md flex items-center gap-1.5 sm:gap-2">
+              <div className="absolute top-16 lg:top-3 right-3 z-[1000] bg-white/95 backdrop-blur-sm border border-slate-200/90 rounded-xl px-2.5 sm:px-3 py-1 sm:py-1.5 shadow-md flex items-center gap-1.5 sm:gap-2">
                 <span className={`w-2 h-2 rounded-full ${hasMapCoords ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
                 <span className="text-[10px] sm:text-xs font-bold text-slate-800">
                   {hasMapCoords && hubs.length > 0
@@ -607,73 +593,15 @@ export default function DiscoveryTab({ discovery, savedAddresses, savedHubs, set
                 <InfoTooltip text="Interactive geographic mapping of accredited NIPOST partner hubs with real-time custody availability." />
               </div>
 
-              <MapContainer center={[coords.lat, coords.lng]} zoom={13} style={{ height: '100%', width: '100%' }}>
-                <TileLayer
-                  url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
-                  attribution="&copy; <a href='https://www.esri.com/'>Esri</a> &mdash; StreetMap"
-                  maxZoom={19}
-                />
-                <MapRecenter lat={coords.lat} lng={coords.lng} />
-                {hasMapCoords && hubs.map(h => (
-                  <Marker
-                    key={h.id}
-                    position={[parseFloat(h.lat), parseFloat(h.lng)]}
-                    eventHandlers={{
-                      click: () => {
-                        setSelectedHub(h);
-                      }
-                    }}
-                  >
-                    <Popup>
-                      <div className="text-xs p-1 space-y-1.5 max-w-[220px]">
-                        <div className="flex items-center gap-1">
-                          <strong className="block font-bold text-slate-900 truncate">{h.business_name}</strong>
-                          <span className="text-[9px] bg-emerald-100 text-emerald-800 px-1 rounded font-bold">✓ Verified</span>
-                        </div>
-                        <span className="text-slate-600 text-[11px] block">{h.address_text}</span>
-                        <div className="text-emerald-700 font-mono font-bold text-[10px]">
-                          Postcode: {h.postcode} • {formatDistance(h.distanceKm)}
-                        </div>
-                        <div className="text-slate-500 text-[10px] flex items-center justify-between">
-                          <span>Available Bays: <strong className="text-slate-800">{Math.max(0, (h.capacity || 50) - (h.current_load || 0))}</strong></span>
-                          <span className="text-amber-700 font-bold">⭐ {h.rating || '4.90'}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleBookWithHub(h)}
-                          className="mt-1.5 w-full py-1.5 bg-[#062419] hover:bg-[#0a3323] text-white font-bold rounded-lg text-xs transition flex items-center justify-center gap-1 cursor-pointer"
-                        >
-                          <span>Select &amp; Book Dispatch</span>
-                          <ArrowRight className="w-3 h-3 text-emerald-400" />
-                        </button>
-                      </div>
-                    </Popup>
-                  </Marker>
-                ))}
-                {hasMapCoords && activeLocation.coords && (
-                  <Marker
-                    position={[parseFloat(activeLocation.coords.lat), parseFloat(activeLocation.coords.lng)]}
-                    icon={L.divIcon({
-                      className: 'custom-user-marker',
-                      html: `<div style="background-color: #062419; color: white; width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 15px; border: 2.5px solid white; box-shadow: 0 3px 8px rgba(0,0,0,0.35);">📍</div>`,
-                      iconSize: [30, 30],
-                      iconAnchor: [15, 30]
-                    })}
-                  >
-                    <Popup>
-                      <div className="text-xs p-1 space-y-1">
-                        <strong className="block font-bold text-slate-900">
-                          {hubSearchMode === 'sender' ? 'Your Origin Address' : 'Recipient Delivery Address'}
-                        </strong>
-                        <div className="text-slate-600 text-[11px]">{activeLocation.address || activeLocation.postcode}</div>
-                        {activeLocation.postcode && (
-                          <div className="text-emerald-700 font-mono text-[10px] font-bold">NDAPS: {activeLocation.postcode}</div>
-                        )}
-                      </div>
-                    </Popup>
-                  </Marker>
-                )}
-              </MapContainer>
+              {mobileView === 'map' || hasMapCoords && hasEnteredLocation && window.matchMedia?.('(min-width: 1024px)').matches ? (
+                <Suspense fallback={<div role="status" className="p-16">Loading map…</div>}>
+                  <HubMap discovery={discovery} />
+                </Suspense>
+              ) : (
+                <div className="h-full flex items-center justify-center p-8 bg-emerald-50">
+                  <button type="button" className="bg-emerald-950 rounded-xl px-5 py-3 text-sm font-semibold text-white" onClick={() => setMobileView('map')}>Show hub map</button>
+                </div>
+              )}
 
               {/* Floating Mobile Bottom Sheet for Selected Hub */}
               {selectedHub && (

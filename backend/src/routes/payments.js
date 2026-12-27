@@ -1,6 +1,10 @@
 const express = require('express');
 const router = express.Router();
-const { creditWalletForGatewayReference } = require('../services/walletService');
+const db = require('../config/db');
+const { kobo } = require('../lib/money');
+const { bookingSchema } = require('../middleware/validate');
+const { actions } = require('../services/purchaseService');
+const { reconcile, receipt } = require('../services/walletService');
 const {
   verifyPaystackSignature,
   initializePaystackTransaction,
@@ -26,38 +30,43 @@ router.get('/config', (req, res) => {
 // so the browser never loads an external popup script.
 router.post('/checkout', authenticate, async (req, res) => {
   const email = String((req.body && req.body.email) || req.user.email || '').trim();
-  const amountNgn = Number(req.body && req.body.amountNgn);
-  const metadata = req.body && req.body.metadata && typeof req.body.metadata === 'object'
-    ? req.body.metadata
-    : {};
-
-  if (!email || email.indexOf('@') === -1) {
-    return res.status(400).json({ error: 'A valid email address is required to start checkout.' });
-  }
-  if (!Number.isFinite(amountNgn) || amountNgn <= 0) {
-    return res.status(400).json({ error: 'A valid payment amount is required.' });
-  }
+  let amountKobo;
+  try { amountKobo = kobo(req.body.amountNgn); } catch { amountKobo = 0; }
+  const purpose = req.body.resume?.kind ?? 'wallet';
+  if (typeof purpose !== 'string' || (purpose !== 'wallet' && !Object.hasOwn(actions, purpose)))
+    return res.status(400).json({ error: 'Unsupported checkout purpose.' });
+  const booking = purpose === 'booking' && bookingSchema.safeParse(req.body.resume?.draft);
+  if (booking && !booking.success) return res.status(400).json({ error: 'Invalid booking details.' });
+  if (!email.includes('@') || amountKobo < 1 || amountKobo > 9999999999)
+    return res.status(400).json({ error: 'Provide a valid payment amount and email.' });
 
   const reference = buildGatewayReference('HBX');
-  const baseUrl = String(process.env.APP_BASE_URL || '').replace(/\/+$/, '');
-  const returnUrl = baseUrl + '/?payment=success';
-
+  const baseUrl = (process.env.APP_BASE_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
+  if (!baseUrl || (process.env.NODE_ENV === 'production' && !baseUrl.startsWith('https://')))
+    return res.status(503).json({ error: 'Checkout unavailable.' });
   try {
+    await db.query(
+      `INSERT INTO payment_intents (reference, user_id, amount_kobo, purpose, draft)
+       VALUES ($1,$2,$3,$4,$5)`,
+      [reference, req.user.id, amountKobo, purpose, booking ? JSON.stringify(booking.data) : null]);
     const result = await initializePaystackTransaction({
-      email,
-      amountNgn,
-      reference,
-      returnUrl,
-      metadata: Object.assign({}, metadata, { userId: req.user.id })
+      email, amountNgn: amountKobo / 100, reference, returnUrl: baseUrl + '/?payment=success',
+      metadata: { userId: req.user.id, purpose }
     });
-
-    return res.json({
-      reference: result.reference,
-      authorizationUrl: result.authorizationUrl
-    });
-  } catch (err) {
-    return res.status(502).json({ error: err.message || 'Could not start the checkout. Please try again.' });
+    if (result.reference !== reference) throw new Error('Unexpected checkout reference');
+    return res.json({ reference, authorizationUrl: result.authorizationUrl });
+  } catch {
+    return res.status(502).json({ error: 'Could not start checkout. Please try again.' });
   }
+});
+
+router.get('/receipts', authenticate, async (req, res, next) => {
+  try {
+    const result = await db.query(
+      `SELECT reference, purpose, status, receipt FROM payment_intents
+       WHERE user_id = $1 AND status = 'credited' ORDER BY created_at DESC LIMIT 20`, [req.user.id]);
+    res.json({ receipts: result.rows.map(receipt) });
+  } catch (err) { next(err); }
 });
 
 // POST /api/v1/payments/webhooks/paystack - server-to-server payment confirmation.
@@ -86,10 +95,10 @@ router.post('/webhooks/paystack', async (req, res) => {
   }
 
   try {
-    const result = await creditWalletForGatewayReference(reference);
-    return res.json({ received: true, credited: !result.alreadyCredited });
+    await reconcile(reference);
+    return res.json({ received: true });
   } catch (err) {
-    return res.status(400).json({ received: true, error: err.message });
+    return res.status(503).json({ received: false });
   }
 });
 

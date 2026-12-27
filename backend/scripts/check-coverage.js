@@ -1,39 +1,25 @@
-#!/usr/bin/env node
-/**
- * Runs the unit test suite and fails the build when line coverage drops below
- * the configured threshold. Node 20's test runner has no built-in coverage
- * threshold flag, so this parses the text coverage report instead.
- */
-const { spawnSync } = require('child_process');
-const path = require('path');
+const { spawnSync } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
+const path = require('node:path');
 
-const root = path.resolve(__dirname, '..');
-const threshold = Number(process.env.COVERAGE_LINE_THRESHOLD || 80);
-const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-
-const result = spawnSync(npmCommand, ['test'], {
-  cwd: root,
-  encoding: 'utf8',
-  env: { ...process.env, NODE_ENV: 'test' }
+const recovery = process.argv.includes('--recovery');
+const unitOnly = process.argv.includes('--unit');
+const args = ['--test', '--experimental-test-coverage'];
+if (!unitOnly) args.push('--test-coverage-lines=80');
+if (recovery) {
+  for (const file of ['scripts/migrate.js', 'src/services/walletService.js',
+    'src/services/purchaseService.js', 'src/services/profileService.js', 'src/lib/money.js']) {
+    args.push('--test-coverage-include=' + file);
+  }
+}
+args.push(recovery ? 'tests/integration/reconciliation.test.js' : 'tests/unit/*.test.js');
+const run = spawnSync(process.execPath, args, {
+  cwd: path.resolve(__dirname, '..'),
+  env: {
+    ...process.env, NODE_ENV: 'test', JWT_SECRET: randomBytes(48).toString('hex'),
+    DATABASE_URL: recovery ? process.env.DATABASE_URL || '' : ''
+  },
+  stdio: 'inherit'
 });
-
-const output = `${result.stdout || ''}\n${result.stderr || ''}`;
-process.stdout.write(output);
-
-if (result.status !== 0) {
-  process.exit(result.status || 1);
-}
-
-const match = output.match(/^#\s+all files\s+\|\s+([\d.]+)\s+\|/m);
-if (!match) {
-  console.error('Coverage report not found in test output.');
-  process.exit(1);
-}
-
-const lineCoverage = Number.parseFloat(match[1]);
-console.log(`\nLine coverage: ${lineCoverage.toFixed(2)}% (threshold ${threshold}%)`);
-
-if (lineCoverage < threshold) {
-  console.error(`Coverage ${lineCoverage.toFixed(2)}% is below the ${threshold}% threshold.`);
-  process.exit(1);
-}
+if (run.error) throw run.error;
+process.exitCode = run.status ?? 1;

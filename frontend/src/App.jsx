@@ -1,14 +1,7 @@
 import { apiFetch } from './lib/api';
-import {
-  capturePaymentReturn,
-  readPaymentReturn,
-  clearPaymentReturn,
-  runPaymentResume
-} from './lib/hostedCheckout';
+import { capturePaymentReturn } from './lib/hostedCheckout';
+import PaymentRecovery from './components/PaymentRecovery';
 import React, { useState, useEffect, useRef } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
-import 'leaflet/dist/leaflet.css';
-import L from 'leaflet';
 import {
   Package, MapPin, ShieldCheck, QrCode, Search,
   Plus, CheckCircle2, AlertTriangle, ArrowRight, Wallet, Users, Store, Bike, Loader2
@@ -16,33 +9,33 @@ import {
 
 import Sidebar from './components/Sidebar';
 import TopHeader from './components/TopHeader';
-import DashboardOverview from './components/DashboardOverview';
-import OperationsTower from './components/OperationsTower';
-import VerificationQueue from './components/VerificationQueue';
-import EnterprisePortal from './components/EnterprisePortal';
-import CustodyScanner from './components/CustodyScanner';
-import CustomerDashboard from './components/CustomerDashboard';
-import ShipmentTracker from './components/ShipmentTracker';
-import BookingModal from './components/BookingModal';
+const DashboardOverview = React.lazy(() => import('./components/DashboardOverview'));
+const OperationsTower = React.lazy(() => import('./components/OperationsTower'));
+const VerificationQueue = React.lazy(() => import('./components/VerificationQueue'));
+const EnterprisePortal = React.lazy(() => import('./components/EnterprisePortal'));
+const CustodyScanner = React.lazy(() => import('./components/CustodyScanner'));
+const CustomerDashboard = React.lazy(() => import('./components/CustomerDashboard'));
+const ShipmentTracker = React.lazy(() => import('./components/ShipmentTracker'));
+const BookingModal = React.lazy(() => import('./components/BookingModal'));
 import AuthScreen from './components/AuthScreen';
 import RbacGuard from './components/RbacGuard';
 import { isRoleAuthorizedForPortal, allowedOperationsNavForRole, resolveRestoredPortal } from './lib/portals';
-import ShipmentDossierModal from './components/ShipmentDossierModal';
-import ShipmentManagement from './components/ShipmentManagement';
-import RiderManagement from './components/RiderManagement';
-import HubManagement from './components/HubManagement';
-import HubApplicationsPanel from './components/operations/HubApplicationsPanel';
-import RiderApplicationsPanel from './components/operations/RiderApplicationsPanel';
-import TeamPanel from './components/operations/TeamPanel';
-import GroundTruthQueue from './components/operations/GroundTruthQueue';
-import PostcodeManagement from './components/PostcodeManagement';
-import ExceptionManagement from './components/ExceptionManagement';
-import ReportsManagement from './components/ReportsManagement';
-import AuditLogManagement from './components/AuditLogManagement';
-import LegacyBoxLinkManagement from './components/LegacyBoxLinkManagement';
-import SettingsManagement from './components/SettingsManagement';
-import HubStationConsole from './components/HubStationConsole';
-import RiderRadarConsole from './components/RiderRadarConsole';
+const ShipmentDossierModal = React.lazy(() => import('./components/ShipmentDossierModal'));
+const ShipmentManagement = React.lazy(() => import('./components/ShipmentManagement'));
+const RiderManagement = React.lazy(() => import('./components/RiderManagement'));
+const HubManagement = React.lazy(() => import('./components/HubManagement'));
+const HubApplicationsPanel = React.lazy(() => import('./components/operations/HubApplicationsPanel'));
+const RiderApplicationsPanel = React.lazy(() => import('./components/operations/RiderApplicationsPanel'));
+const TeamPanel = React.lazy(() => import('./components/operations/TeamPanel'));
+const GroundTruthQueue = React.lazy(() => import('./components/operations/GroundTruthQueue'));
+const PostcodeManagement = React.lazy(() => import('./components/PostcodeManagement'));
+const ExceptionManagement = React.lazy(() => import('./components/ExceptionManagement'));
+const ReportsManagement = React.lazy(() => import('./components/ReportsManagement'));
+const AuditLogManagement = React.lazy(() => import('./components/AuditLogManagement'));
+const LegacyBoxLinkManagement = React.lazy(() => import('./components/LegacyBoxLinkManagement'));
+const SettingsManagement = React.lazy(() => import('./components/SettingsManagement'));
+const HubStationConsole = React.lazy(() => import('./components/HubStationConsole'));
+const RiderRadarConsole = React.lazy(() => import('./components/RiderRadarConsole'));
 
 const DEFAULT_PORTAL_NAVS = {
   operations: 'overview',
@@ -51,24 +44,6 @@ const DEFAULT_PORTAL_NAVS = {
   hub_owner: 'hub_overview',
   rider: 'radar'
 };
-
-// Fix Leaflet marker icons
-delete L.Icon.Default.prototype._getIconUrl;
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-  iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-  shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
-});
-
-function MapRecenter({ lat, lng }) {
-  const map = useMap();
-  useEffect(() => {
-    if (lat && lng) {
-      map.setView([lat, lng], 13);
-    }
-  }, [lat, lng, map]);
-  return null;
-}
 
 export default function App() {
   // Master Surface Selection: 'operations' | 'enterprise' | 'customer' | 'hub_owner' | 'rider'
@@ -110,18 +85,10 @@ export default function App() {
   };
 
   // Authentication State
-  // The stored user is only a placeholder until the API confirms the token is
-  // still valid, so a stale session can never render protected screens.
   const [currentUser, setCurrentUser] = useState(null);
-  const [isRestoringSession, setIsRestoringSession] = useState(() => {
-    try {
-      return Boolean(localStorage.getItem('hotbox_token'));
-    } catch (e) {
-      return false;
-    }
-  });
-  const isRestoringRef = useRef(true);
-  const paymentReturnHandledRef = useRef(false);
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
+  const [restoreError, setRestoreError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   const [resetToken] = useState(() => {
     try {
@@ -131,7 +98,7 @@ export default function App() {
     }
   });
 
-  const [walletBalance, setWalletBalance] = useState(1240500.00);
+  const [walletBalance, setWalletBalance] = useState(0);
   const [isBookingOpen, setIsBookingOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [toast, setToast] = useState(null);
@@ -173,9 +140,10 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (!currentUser) return;
     fetchHubs();
     if (activePortal === 'rider') fetchRiderData();
-  }, [coords, activePortal]);
+  }, [coords, activePortal, currentUser]);
 
   // Restricted operations roles land on the first screen they are allowed to
   // see, on both fresh sign-in and stored-session restore.
@@ -192,117 +160,39 @@ export default function App() {
     setTimeout(() => setToast(null), 4000);
   };
 
-  // Confirm the stored session on first load. A rejected token clears local
-  // storage and drops the visitor onto the sign-in screen.
   useEffect(() => {
-    const token = localStorage.getItem('hotbox_token');
-    if (!token) {
-      isRestoringRef.current = false;
-      setIsRestoringSession(false);
-      return undefined;
-    }
-
-    let cancelled = false;
-
-    (async () => {
-      try {
-        const res = await apiFetch('/api/v1/auth/me');
-        if (cancelled) return;
-        if (res.ok) {
-          const data = await res.json();
-          setCurrentUser(data.user);
-          reconcileRestoredPortal(data.user);
-        } else {
-          localStorage.removeItem('hotbox_token');
-          localStorage.removeItem('hotbox_user');
-        }
-      } catch (err) {
-        // Network failure: keep the stored session and let the next request retry.
-      } finally {
-        if (!cancelled) {
-          isRestoringRef.current = false;
-          setIsRestoringSession(false);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // A payment return lands on the app URL. Capture it before anything rewrites
-  // the query string so the wallet can be credited after the session resolves.
-  useEffect(() => {
+    const controller = new AbortController();
     capturePaymentReturn();
-  }, []);
-
-  // Once the customer is signed in, credit the wallet for the returned payment
-  // and resume whatever they were doing when the checkout redirected them.
-  useEffect(() => {
-    if (!currentUser || paymentReturnHandledRef.current) return;
-    const pending = readPaymentReturn();
-    if (!pending) return;
-    paymentReturnHandledRef.current = true;
-    clearPaymentReturn();
-
-    (async () => {
-      if (pending.status !== 'success') {
-        showToast('Payment was not completed. Your wallet has not been charged.', 'error');
-        return;
-      }
-
-      try {
-        const res = await apiFetch('/api/v1/wallets/topup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ gatewayReference: pending.reference })
-        });
-        const data = await res.json().catch(() => ({}));
-
-        if (!res.ok && res.status !== 409) {
-          showToast(data.error || 'Your payment could not be confirmed. Please contact support.', 'error');
-          return;
-        }
-
-        showToast('Payment confirmed. Your wallet has been credited.');
-        window.dispatchEvent(new CustomEvent('hotbox:wallet:credited', { detail: data }));
-
-        await runPaymentResume({
-          onResult: (result) => {
-            if (result.kind === 'booking') {
-              if (result.ok) showToast(`Booked shipment ${result.data?.shipment?.tracking_code}!`);
-              else showToast(result.data?.error || result.error || 'Could not complete your booking. Please try again.', 'error');
-            } else if (result.kind === 'renewDigitalBox') {
-              if (result.ok) showToast(result.data?.message || 'Digital P.O. Box renewed successfully!');
-              else showToast(result.data?.error || result.error || 'Could not renew your Digital P.O. Box.', 'error');
-            } else if (result.kind === 'requestGroundTruth') {
-              if (result.ok) showToast(result.data?.message || 'Doorway verification ordered.');
-              else showToast(result.data?.error || result.error || 'Could not request doorway verification.', 'error');
-            } else if (result.kind === 'riderRegistrationFee') {
-              if (result.ok) showToast('Rider registration fee paid. Operations can now clear you for dispatch.');
-              else showToast(result.data?.error || result.error || 'Could not pay the rider registration fee.', 'error');
-            }
-          }
-        });
-      } catch (err) {
-        showToast('Your payment could not be confirmed. Please contact support.', 'error');
-      }
-    })();
-  }, [currentUser]);
-
-  // A protected API call rejected the stored token: clear the session and let
-  // the auth screen take over instead of failing silently.
-  useEffect(() => {
-    const handleUnauthorized = () => {
-      if (isRestoringRef.current) return;
+    // Remove legacy credentials once. The session cookie is managed by the server.
+    try {
       localStorage.removeItem('hotbox_token');
       localStorage.removeItem('hotbox_user');
-      setCurrentUser(null);
-      showToast('Your session has expired. Please sign in again.', 'error');
-    };
-    window.addEventListener('hotbox:unauthorized', handleUnauthorized);
-    return () => window.removeEventListener('hotbox:unauthorized', handleUnauthorized);
+    } catch { /* Storage may be disabled. */ }
+    async function restore() {
+      try {
+        const res = await apiFetch('/api/v1/auth/me', { signal: controller.signal });
+        if (res.status === 401) return;
+        if (!res.ok) throw new Error('Session unavailable');
+        const { user, wallet } = await res.json();
+        if (controller.signal.aborted) return;
+        if (!user?.id) throw new Error('Incomplete session');
+        setCurrentUser(user);
+        setWalletBalance(wallet?.balance ?? 0);
+        reconcileRestoredPortal(user);
+      } catch {
+        if (!controller.signal.aborted) setRestoreError(true);
+      } finally {
+        if (!controller.signal.aborted) setIsRestoringSession(false);
+      }
+    }
+    restore();
+    return () => controller.abort();
+  }, [attempt]);
+
+  useEffect(() => {
+    const expired = () => { setCurrentUser(null); setWalletBalance(0); };
+    window.addEventListener('hotbox:unauthorized', expired);
+    return () => window.removeEventListener('hotbox:unauthorized', expired);
   }, []);
 
   // A stored portal can outlive the session that chose it (a customer whose
@@ -334,9 +224,18 @@ export default function App() {
     } catch (e) {}
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem('hotbox_token');
-    localStorage.removeItem('hotbox_user');
+  const handleLogout = async () => {
+    try {
+      const result = await apiFetch('/api/v1/auth/logout', { method: 'POST' });
+      if (!result.ok) throw new Error();
+    } catch {
+      showToast('Could not sign out. Check your connection and try again.', 'error');
+      return;
+    }
+    setWalletBalance(0);
+    setIsBookingOpen(false);
+    setIsDossierOpen(false);
+    setIsMobileSidebarOpen(false);
     setCurrentUser(null);
     setActivePortal('customer');
     setActiveNav(DEFAULT_PORTAL_NAVS.customer);
@@ -348,6 +247,17 @@ export default function App() {
 
   // Session restore in progress: keep the screen calm instead of flashing the
   // sign-in page for a frame before the token check resolves.
+  if (restoreError) return (
+    <main className="min-h-screen grid place-items-center p-6 bg-slate-50">
+      <div role="alert" className="text-center space-y-4">
+        <h1 className="font-bold text-xl">We couldn’t check your session</h1>
+        <p>Check your connection and try again.</p>
+        <button className="rounded-xl bg-emerald-900 text-white px-5 py-3" onClick={() => {
+          setRestoreError(false); setIsRestoringSession(true); setAttempt(value => value + 1);
+        }}>Retry</button>
+      </div>
+    </main>
+  );
   if (isRestoringSession) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
@@ -376,7 +286,7 @@ export default function App() {
         setActiveNav={setActiveNav}
         currentUser={currentUser}
         onLogout={handleLogout}
-        onOpenLogin={() => setIsLoginOpen(true)}
+        onOpenLogin={handleLogout}
         isMobileOpen={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
       />
@@ -399,6 +309,7 @@ export default function App() {
         {/* Dynamic Main Body Area */}
         <main className="flex-1 p-3 sm:p-5 lg:p-8 max-w-7xl w-full mx-auto space-y-4 sm:space-y-6 overflow-x-hidden min-w-0">
           {/* RBAC Access Denied Interceptor */}
+          <React.Suspense fallback={<div role="status">Opening portal…</div>}>
           {!isAuthorized(activePortal) ? (
             <RbacGuard
               portalId={activePortal}
@@ -527,9 +438,11 @@ export default function App() {
               )}
             </>
           )}
+          </React.Suspense>
         </main>
       </div>
 
+      <PaymentRecovery key={currentUser.id} onBalance={setWalletBalance} />
       {/* Floating Alert Toast */}
       {toast && (
         <div className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-2xl shadow-xl border text-xs font-bold flex items-center gap-2 ${
@@ -543,7 +456,8 @@ export default function App() {
       )}
 
       {/* Booking Modal */}
-      {activePortal !== 'customer' && (
+      <React.Suspense fallback={<div role="status">Opening details…</div>}>
+      {isBookingOpen && activePortal !== 'customer' && (
         <BookingModal
           isOpen={isBookingOpen}
           onClose={() => setIsBookingOpen(false)}
@@ -557,14 +471,15 @@ export default function App() {
       )}
 
       {/* Operations Chain-of-Custody Dossier Modal */}
-      <ShipmentDossierModal
+      {isDossierOpen && <ShipmentDossierModal
         isOpen={isDossierOpen}
         onClose={() => setIsDossierOpen(false)}
         trackingCode={dossierTrackingCode}
         onActionSuccess={() => {
           showToast('Operational action logged to immutable custody ledger.');
         }}
-      />
+      />}
+      </React.Suspense>
     </div>
   );
 }

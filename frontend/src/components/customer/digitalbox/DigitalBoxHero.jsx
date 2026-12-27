@@ -1,4 +1,5 @@
-import { BadgeCheck, Copy, FileText } from 'lucide-react';
+import { useState } from 'react';
+import { Copy, FileText } from 'lucide-react';
 
 function Metric({ label, children }) {
   return (
@@ -18,13 +19,19 @@ export default function DigitalBoxHero({ digitalBox, profile, onOpenCertificate,
   const moveCount = (digitalBox?.relocations || []).length;
   const certificate = digitalBox?.certificate || null;
 
-  const copyBoxNumber = () => {
+  const [manual, setManual] = useState(false);
+  const copyBoxNumber = async () => {
     if (!digitalBox?.boxNumber) {
       showToast('You have not activated a Digital P.O. Box yet.', 'error');
       return;
     }
-    navigator.clipboard?.writeText(digitalBox.boxNumber);
-    showToast('Digital P.O. Box number copied');
+    try {
+      await navigator.clipboard.writeText(digitalBox.boxNumber);
+      setManual(false);
+      showToast('Digital P.O. Box number copied');
+    } catch {
+      setManual(true);
+    }
   };
 
   return (
@@ -33,35 +40,20 @@ export default function DigitalBoxHero({ digitalBox, profile, onOpenCertificate,
       <div className="pointer-events-none absolute -bottom-28 -left-16 w-72 h-72 rounded-full bg-emerald-300/10 blur-3xl" />
 
       <div className="relative z-10 p-6 sm:p-8 flex flex-col lg:flex-row gap-8 lg:items-center">
-        <div className="flex-1 min-w-0 space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-black uppercase tracking-wider px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 inline-flex items-center gap-1.5">
-              <BadgeCheck className="w-3.5 h-3.5 text-emerald-400" />
-              DIGITAL POST OFFICE BOX
-            </span>
-          </div>
-
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
-            Your Digital P.O.Box and Ground-Truth, Verified Proof of Address
-          </h1>
-
-          <p className="text-xs sm:text-sm text-emerald-100/80 leading-relaxed max-w-2xl">
-            Replacing the traditional physical P.O. Box with a verified digital anchor. Enjoy guaranteed mail delivery, dynamic parcel rerouting upon relocation, and bank-grade Ground-Truth Verified Proof of Address.
-          </p>
-
-        </div>
-
-        <div className="w-full lg:w-[300px] shrink-0 bg-white/10 backdrop-blur-md border border-white/20 p-5 rounded-2xl text-center shadow-lg">
+        <div className="w-full lg:max-w-lg mx-auto shrink-0 bg-white/10 backdrop-blur-md border border-white/20 p-5 rounded-2xl text-center shadow-lg">
           <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-300">
             Your Digital P.O. Box Number
           </span>
           <span className="block text-2xl font-mono font-black text-white my-2 tracking-wider break-all">
             {boxNumber}
           </span>
-          <div className="flex items-center justify-center gap-2">
+          {manual && <label className="block mb-3 text-sm" role="status">Select the number to copy it manually
+            <input readOnly value={boxNumber} onFocus={e => e.target.select()} autoFocus className="w-full rounded-lg px-3 py-2 text-slate-900" />
+          </label>}
+          <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
-              onClick={copyBoxNumber}
+              disabled={!digitalBox?.boxNumber} onClick={copyBoxNumber}
               className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-[10px] font-bold border border-emerald-400/30 flex items-center gap-1 transition cursor-pointer"
             >
               <Copy className="w-3 h-3" />
@@ -81,7 +73,7 @@ export default function DigitalBoxHero({ digitalBox, profile, onOpenCertificate,
         </div>
       </div>
 
-      <div className="relative z-10 grid grid-cols-2 lg:grid-cols-4 gap-3 px-6 sm:px-8 pb-6 sm:pb-8">
+      <div className="relative z-10 grid grid-cols-1 min-[350px]:grid-cols-2 lg:grid-cols-4 gap-3 px-6 sm:px-8 pb-6 sm:pb-8">
         <Metric label="Postcode">
           <p className="text-sm font-mono font-black text-white break-words">
             {postcode.split('-').map((part, index, parts) => (
@@ -107,6 +99,7 @@ export default function DigitalBoxHero({ digitalBox, profile, onOpenCertificate,
           </p>
         </Metric>
       </div>
+      <p className="px-6 pb-6 text-sm text-emerald-100">Use your box number for deliveries. Keep your forwarding address and verification up to date when you move.</p>
     </section>
   );
 }

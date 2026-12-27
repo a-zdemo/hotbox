@@ -202,7 +202,8 @@ test('POST /registration-fee/pay settles from the wallet and records the clearan
   assert.match(outcome.body.reference, /^RIDER-REG-/);
 
   const debit = clientCalls.find((c) => /UPDATE wallets SET/.test(c.sql));
-  assert.deepEqual(debit.params, [2500, 'wallet-1']);
+  assert.match(debit.sql, /ledger_balance_ngn = ledger_balance_ngn - \$3/);
+  assert.deepEqual(debit.params, [2500, 'wallet-1', 2500]);
 
   const txn = clientCalls.find((c) => /INSERT INTO transactions/.test(c.sql));
   assert.equal(txn.params[1], 2500);

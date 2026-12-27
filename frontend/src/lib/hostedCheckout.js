@@ -33,7 +33,7 @@ export async function startHostedCheckout({ email, amountNgn, metadata = {}, res
   const res = await apiFetch('/api/v1/payments/checkout', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, amountNgn, metadata })
+    body: JSON.stringify({ email, amountNgn: Number(amountNgn).toFixed(2), metadata, resume })
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -43,14 +43,7 @@ export async function startHostedCheckout({ email, amountNgn, metadata = {}, res
     throw new Error('The payment gateway did not return a checkout link. Please try again.');
   }
 
-  storeIntent({
-    reference: data.reference,
-    amountNgn: Number(amountNgn),
-    email,
-    metadata,
-    resume,
-    startedAt: Date.now()
-  });
+  storeIntent({ reference: data.reference });
 
   window.location.assign(data.authorizationUrl);
 
@@ -98,53 +91,17 @@ export function clearPaymentReturn() {
   } catch (e) {}
 }
 
-// Runs the action the customer was in the middle of when the checkout
-// redirected them away. Called only after the wallet has been credited.
-export async function runPaymentResume({ onResult } = {}) {
-  const intent = readStoredIntent();
-  if (!intent) return { kind: 'none' };
-  clearStoredIntent();
-
-  const resume = intent.resume;
-  if (!resume || typeof resume !== 'object') return { kind: 'none' };
-
-  const report = (result) => {
-    if (onResult) onResult(result);
-    return result;
-  };
-
-  try {
-    if (resume.kind === 'renewDigitalBox') {
-      const res = await apiFetch('/api/v1/customer/renew-digital-box', { method: 'POST' });
-      const data = await res.json().catch(() => ({}));
-      return report({ kind: resume.kind, ok: res.ok, data });
-    }
-    if (resume.kind === 'activateDigitalBox') {
-      const res = await apiFetch('/api/v1/customer/digital-box/activate', { method: 'POST' });
-      const data = await res.json().catch(() => ({}));
-      return report({ kind: resume.kind, ok: res.ok, data });
-    }
-    if (resume.kind === 'requestGroundTruth') {
-      const res = await apiFetch('/api/v1/customer/request-ground-truthing', { method: 'POST' });
-      const data = await res.json().catch(() => ({}));
-      return report({ kind: resume.kind, ok: res.ok, data });
-    }
-    if (resume.kind === 'riderRegistrationFee') {
-      const res = await apiFetch('/api/v1/riders/registration-fee/pay', { method: 'POST' });
-      const data = await res.json().catch(() => ({}));
-      return report({ kind: resume.kind, ok: res.ok, data });
-    }
-    if (resume.kind === 'booking' && resume.draft) {
-      const res = await apiFetch('/api/v1/shipments/book', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(resume.draft)
-      });
-      const data = await res.json().catch(() => ({}));
-      return report({ kind: resume.kind, ok: res.ok, data });
-    }
-    return { kind: 'unknown' };
-  } catch (err) {
-    return report({ kind: resume.kind, ok: false, error: err.message });
+// Only the server can advance a receipt. Never repost a draft on a callback.
+export async function runPaymentResume(reference, retry = false) {
+  const res = await apiFetch('/api/v1/wallets/topup', {
+    method: 'POST', body: JSON.stringify({ gatewayReference: reference, retry })
+  });
+  const data = await res.json();
+  if (!res.ok || data.reference !== reference || !['credited','completed'].includes(data.status))
+    throw new Error(data.error || 'Confirmation unavailable.');
+  if (data.status === 'completed') {
+    clearPaymentReturn();
+    if (readStoredIntent()?.reference === reference) clearStoredIntent();
   }
+  return data;
 }

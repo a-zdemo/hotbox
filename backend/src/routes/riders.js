@@ -1,3 +1,4 @@
+const { handlePurchase } = require('../services/purchaseService');
 const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
@@ -743,77 +744,7 @@ router.post('/verification/documents', async (req, res) => {
 // Settles the administrator-configured registration fee from the rider's
 // prepaid wallet. Operations cannot grant dispatch clearance until this is
 // settled, so the amount is read fresh from settings on every attempt.
-router.post('/registration-fee/pay', async (req, res) => {
-  try {
-    const rider = await getRiderRecord(req.user.id);
-    if (!rider) {
-      return res.status(404).json({ error: 'Rider profile not found for this user.' });
-    }
-
-    const { registrationFeeNgn } = await settingsService.getRiderRegistrationFees();
-    const fee = Number(registrationFeeNgn) || 0;
-    if (fee <= 0) {
-      return res.status(400).json({ error: 'No rider registration fee is configured.' });
-    }
-    if (rider.registration_fee_paid_at) {
-      return res.status(409).json({ error: 'Your rider registration fee has already been paid.' });
-    }
-
-    const walletRes = await db.query('SELECT * FROM wallets WHERE user_id = $1', [req.user.id]);
-    const wallet = walletRes.rows[0];
-    const currentBalance = wallet ? parseFloat(wallet.balance_ngn || 0) : 0;
-    if (currentBalance < fee) {
-      return res.status(400).json({
-        error: `Insufficient prepaid wallet balance for the rider registration fee (₦${fee.toFixed(2)} required). Please top up your wallet.`,
-        required: fee,
-        currentBalance
-      });
-    }
-
-    const newBalance = currentBalance - fee;
-    const reference = `RIDER-REG-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    const client = await db.getClient();
-    try {
-      await client.query('BEGIN');
-      await client.query(
-        'UPDATE wallets SET balance_ngn = $1, ledger_balance_ngn = $1, updated_at = NOW() WHERE id = $2',
-        [newBalance, wallet.id]
-      );
-      await client.query(
-        `INSERT INTO transactions (
-           wallet_id, transaction_type, amount_ngn, fee_ngn, net_amount_ngn,
-           balance_before_ngn, balance_after_ngn, reference, payment_gateway,
-           gateway_reference, status, metadata
-         ) VALUES ($1, 'BOOKING_PAYMENT', $2, 0.00, $2, $3, $4, $5, 'WALLET', $5, 'COMPLETED', $6)`,
-        [wallet.id, fee, currentBalance, newBalance, reference, JSON.stringify({ description: 'Rider Registration Fee' })]
-      );
-      await client.query(
-        'UPDATE riders SET registration_fee_paid_at = NOW(), updated_at = NOW() WHERE id = $1',
-        [rider.id]
-      );
-      await client.query(
-        `INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
-         VALUES ($1, 'RIDER_REGISTRATION_FEE_PAID', 'rider', $2, $3)`,
-        [req.user.id, rider.id, JSON.stringify({ amountNgn: fee, reference })]
-      );
-      await client.query('COMMIT');
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
-
-    res.json({
-      message: 'Rider registration fee paid.',
-      reference,
-      newBalance,
-      registrationFeePaid: true
-    });
-  } catch (err) {
-    res.status(500).json({ error: 'Could not settle the rider registration fee.' });
-  }
-});
+router.post('/registration-fee/pay', handlePurchase('riderRegistrationFee'));
 
 module.exports = router;
 // Exposed so the verification gate can be asserted directly.

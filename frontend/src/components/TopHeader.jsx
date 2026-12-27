@@ -46,15 +46,7 @@ export default function TopHeader({
 
   const fetchNotifications = async () => {
     try {
-      const token = localStorage.getItem('hotbox_token');
-      if (!token) {
-        setNotifications([]);
-        setUnreadCount(0);
-        return;
-      }
-      const headers = token
-        ? { Authorization: `Bearer ${token}` }
-        : {}
+      const headers = {};
 
       const res = await apiFetch('/api/v1/notifications', { headers });
       if (res.ok) {
@@ -75,10 +67,7 @@ export default function TopHeader({
 
   const handleMarkAllRead = async () => {
     try {
-      const token = localStorage.getItem('hotbox_token');
-      const headers = token
-        ? { Authorization: `Bearer ${token}` }
-        : {}
+      const headers = {};
 
       await apiFetch('/api/v1/notifications/mark-all-read', { method: 'PUT', headers });
       setUnreadCount(0);

@@ -15,9 +15,13 @@ const ca = process.env.DATABASE_URL && fs.existsSync(caCertPath)
   ? fs.readFileSync(caCertPath, 'utf8')
   : null;
 
+// Never let connection string SSL parameters replace the verified CA.
+const connection = process.env.DATABASE_URL ? new URL(process.env.DATABASE_URL) : undefined;
+const localTest = process.env.NODE_ENV === 'test' && ['localhost', '127.0.0.1', '[::1]'].includes(connection?.hostname);
+for (const key of ['ssl', 'sslmode', 'sslcert', 'sslkey', 'sslrootcert']) connection?.searchParams.delete(key);
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: process.env.DATABASE_URL
+  connectionString: connection?.toString(),
+  ssl: connection && !localTest
     ? { rejectUnauthorized: true, ...(ca ? { ca } : {}) }
     : false,
   connectionTimeoutMillis: 10000,
@@ -28,11 +32,31 @@ const pool = new Pool({
 });
 
 pool.on('error', (err) => {
-  console.error('Unexpected database client error:', err);
+  console.error('Unexpected database client error', err.code);
 });
 
+// All nested service queries share the same connection until commit.
+const { AsyncLocalStorage } = require('node:async_hooks');
+const scope = new AsyncLocalStorage();
+async function transaction(work) {
+  if (scope.getStore()) return work(scope.getStore());
+  const client = await module.exports.getClient();
+  try {
+    await client.query('BEGIN');
+    const value = await scope.run(client, () => work(client));
+    await client.query('COMMIT');
+    return value;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
-  query: (text, params) => pool.query(text, params),
+  transaction,
+  query: (text, params) => (scope.getStore() || pool).query(text, params),
   getClient: () => pool.connect(),
   pool,
 };

@@ -11,11 +11,11 @@ if (!JWT_SECRET) {
 // Header-based identity is a development/test convenience only. It must never
 // be enabled in production, where it would allow full account impersonation.
 const HEADER_AUTH_ENABLED =
-  process.env.ALLOW_HEADER_AUTH === 'true' || process.env.NODE_ENV === 'test';
+  process.env.NODE_ENV === 'test' || (process.env.NODE_ENV === 'development' && process.env.ALLOW_HEADER_AUTH === 'true');
 
 async function authenticate(req, res, next) {
   try {
-    const authHeader = req.headers.authorization;
+    const authHeader = req.headers.authorization || req.webSession;
     if (!authHeader) {
       if (HEADER_AUTH_ENABLED) {
         const testUserId = req.headers['x-user-id'];
@@ -27,23 +27,24 @@ async function authenticate(req, res, next) {
           }
         }
       }
-      logger.warn('authentication failed: missing token', { ip: req.ip, path: req.originalUrl });
+      logger.warn('authentication failed: missing token', { ip: req.ip, path: req.route?.path });
       return res.status(401).json({ error: 'Authentication required. Missing token.' });
     }
 
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : authHeader;
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
 
     const result = await db.query('SELECT id, role, name, phone, email, status, postcode FROM users WHERE id = $1', [decoded.id]);
     if (result.rows.length === 0) {
-      logger.warn('authentication failed: user not found', { ip: req.ip, path: req.originalUrl });
+      logger.warn('authentication failed: user not found', { ip: req.ip, path: req.route?.path });
       return res.status(401).json({ error: 'User not found or session invalid.' });
     }
 
     req.user = result.rows[0];
     next();
   } catch (err) {
-    logger.warn('authentication failed: invalid token', { ip: req.ip, path: req.originalUrl, reason: err.message });
+    if (!(err instanceof jwt.JsonWebTokenError)) return next(err);
+    logger.warn('authentication failed: invalid token', { ip: req.ip, path: req.route?.path, reason: err.message });
     return res.status(401).json({ error: 'Invalid or expired authentication token.' });
   }
 }
@@ -51,7 +52,7 @@ async function authenticate(req, res, next) {
 function requireRoles(...allowedRoles) {
   const middleware = (req, res, next) => {
     if (!req.user) {
-      logger.warn('authorization failed: no authenticated user', { ip: req.ip, path: req.originalUrl });
+      logger.warn('authorization failed: no authenticated user', { ip: req.ip, path: req.route?.path });
       return res.status(401).json({ error: 'Authentication required.' });
     }
     // Super admin has access to all role-restricted routes
@@ -61,7 +62,7 @@ function requireRoles(...allowedRoles) {
     if (!allowedRoles.includes(req.user.role)) {
       logger.warn('authorization failed: insufficient role', {
         ip: req.ip,
-        path: req.originalUrl,
+        path: req.route?.path,
         role: req.user.role,
         requiredRoles: allowedRoles
       });

@@ -7,7 +7,11 @@ import BookingStep3 from './operations/BookingStep3';
 import BookingStep4 from './operations/BookingStep4';
 import useBookingModal from './operations/useBookingModal';
 
-export default function BookingModal({
+export default function BookingModal(props) {
+  return props.isOpen ? <OpenBookingDialog {...props} /> : null;
+}
+
+function OpenBookingDialog({
   isOpen,
   onClose,
   hubs = [],
@@ -16,12 +20,34 @@ export default function BookingModal({
   prefilledRecipient = null,
   onBookSuccess
 }) {
-  if (!isOpen) return null;
+  const dialog = React.useRef(null);
+  const title = React.useId();
+  React.useLayoutEffect(() => {
+    const root = dialog.current;
+    const opener = document.activeElement;
+    const focusFirst = () => root.querySelector('button:not([disabled])')?.focus();
+    const keepFocus = event => { if (!root.contains(event.target)) focusFirst(); };
+    document.addEventListener('focusin', keepFocus);
+    focusFirst();
+    return () => {
+      document.removeEventListener('focusin', keepFocus);
+      opener?.focus();
+    };
+  }, []);
+  const handleKeys = event => {
+    if (event.key === 'Escape') { event.preventDefault(); onClose(); }
+    if (event.key !== 'Tab') return;
+    const controls = [...dialog.current.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+      .filter(node => !node.disabled && node.tabIndex >= 0 && !node.closest('[hidden], [inert]') && node.getClientRects().length);
+    const first = controls[0], last = controls.at(-1);
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  };
   const booking = useBookingModal({ isOpen, hubs, currentUser, prefilledSender, prefilledRecipient, onBookSuccess });
   const { step, bookedResult, error } = booking;
 
   return (
-    <div className="fixed inset-0 z-[2000] bg-slate-950/70 backdrop-blur-md overflow-y-auto">
+    <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby={title} onKeyDown={handleKeys} className="fixed inset-0 z-[2000] bg-slate-950/70 backdrop-blur-md overflow-y-auto">
       <div className="min-h-full flex items-center justify-center p-3 sm:p-4">
         <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden my-6 animate-fadeIn">
         
@@ -34,7 +60,7 @@ export default function BookingModal({
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <h2 className="text-base sm:text-lg font-black text-white">Send a Parcel</h2>
+                  <h2 id={title} className="text-base sm:text-lg font-black text-white">Send a Parcel</h2>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-900 text-emerald-300 border border-emerald-700/60">
                     Hotbox Express
                   </span>
@@ -46,7 +72,7 @@ export default function BookingModal({
             </div>
 
             <button
-              onClick={onClose}
+              type="button" aria-label="Close booking" onClick={onClose}
               className="p-2 rounded-xl text-emerald-200/60 hover:text-white hover:bg-white/10 transition cursor-pointer"
             >
               <X className="w-5 h-5" />
@@ -55,7 +81,7 @@ export default function BookingModal({
 
           {/* Stepper Progress Bar (Only visible while booking) */}
           {!bookedResult && (
-            <div className="grid grid-cols-4 gap-2 mt-6 pt-5 border-t border-emerald-800/60 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-6 pt-5 border-t border-emerald-800/60 text-xs">
               {[
                 { num: 1, label: 'Origin' },
                 { num: 2, label: 'Destination' },

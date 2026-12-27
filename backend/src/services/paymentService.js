@@ -23,6 +23,7 @@ async function verifyPaystackReference(reference) {
 
   return {
     reference: data.data.reference,
+    amountKobo: data.data.amount,
     amountNgn: data.data.amount / 100,
     currency: data.data.currency,
     status: data.data.status,
@@ -57,7 +58,7 @@ async function initializePaystackTransaction({ email, amountNgn, reference, retu
     },
     body: JSON.stringify({
       email,
-      amount: Math.round(Number(amountNgn) * 100),
+      amount: require('../lib/money').kobo(amountNgn),
       reference,
       currency: "NGN",
       callback_url: returnUrl,

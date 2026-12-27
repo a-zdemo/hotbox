@@ -365,10 +365,7 @@ export default function useBookingModal({ isOpen, hubs, currentUser, prefilledSe
     setLoading(true);
     setError(null);
 
-    const token = localStorage.getItem('hotbox_token');
-    const headers = token
-      ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
-      : { 'Content-Type': 'application/json' };
+    const headers = {};
 
     try {
       // Customers settle the dispatch fee from their prepaid wallet. When the

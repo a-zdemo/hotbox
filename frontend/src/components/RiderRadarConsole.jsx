@@ -1,3 +1,5 @@
+import { useRiderJobs } from './rider/useRiderJobs';
+import { useRiderLocation } from './rider/useRiderLocation';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Bike, Compass, QrCode, CheckCircle2, Wallet, ShieldCheck,
@@ -48,9 +50,6 @@ export default function RiderRadarConsole({ activeNav, setActiveNav, hubs, showT
   const [myJobs, setMyJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [claimingId, setClaimingId] = useState(null);
-  const [arrivedId, setArrivedId] = useState(null);
-  const [resendingId, setResendingId] = useState(null);
   const [kyc, setKyc] = useState(null);
   const [kycForm, setKycForm] = useState({
     nin: '',
@@ -91,11 +90,11 @@ export default function RiderRadarConsole({ activeNav, setActiveNav, hubs, showT
     }
   }, []);
 
-  const loadMyJobs = useCallback(async () => {
-    const mineRes = await apiFetch('/api/v1/riders/me/jobs');
+  const loadMyJobs = useCallback(async signal => {
+    const mineRes = await apiFetch('/api/v1/riders/me/jobs', { signal });
     if (mineRes.ok) {
       const mineData = await mineRes.json();
-      setMyJobs(mineData.jobs || []);
+      if (!signal?.aborted) setMyJobs(mineData.jobs || []);
     }
   }, []);
 
@@ -357,49 +356,9 @@ export default function RiderRadarConsole({ activeNav, setActiveNav, hubs, showT
     });
   }
 
-  const handleClaimJob = async (job) => {
-    setClaimingId(job.id);
-    try {
-      const res = await apiFetch(`/api/v1/riders/jobs/${job.id}/accept`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Unable to claim this job');
-      setRadarJobs(prev => prev.filter(j => j.id !== job.id));
-      if (showToast) showToast(`Claimed job ${job.trackingCode}. Added to your active route.`);
-      await loadMyJobs();
-    } catch (err) {
-      if (showToast) showToast(err.message);
-    } finally {
-      setClaimingId(null);
-    }
-  };
-
-  const handleArrived = async (stop) => {
-    setArrivedId(stop.id);
-    try {
-      const res = await apiFetch(`/api/v1/riders/jobs/${stop.id}/arrived`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not issue the pickup code.');
-      if (showToast) showToast('Pickup code sent to the sender by SMS and email.');
-    } catch (err) {
-      if (showToast) showToast(err.message);
-    } finally {
-      setArrivedId(null);
-    }
-  };
-
-  const handleResendPickupOtp = async (stop) => {
-    setResendingId(stop.id);
-    try {
-      const res = await apiFetch(`/api/v1/riders/jobs/${stop.id}/resend-pickup-otp`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not resend the pickup code.');
-      if (showToast) showToast('A fresh pickup code was sent to the sender.');
-    } catch (err) {
-      if (showToast) showToast(err.message);
-    } finally {
-      setResendingId(null);
-    }
-  };
+  const { claimingId, arrivedId, resendingId, handleClaimJob, handleArrived, handleResendPickupOtp } =
+    useRiderJobs({ setRadarJobs, showToast, loadMyJobs });
+  const location = useRiderLocation();
 
   const saveProfile = async (e) => {
     e?.preventDefault();
@@ -635,7 +594,7 @@ export default function RiderRadarConsole({ activeNav, setActiveNav, hubs, showT
                   </div>
                   <button
                     onClick={() => handleClaimJob(job)}
-                    disabled={claimingId === job.id}
+                    disabled={Boolean(claimingId)}
                     className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     {claimingId === job.id ? 'Claiming...' : 'Claim Job'}
@@ -778,9 +737,10 @@ export default function RiderRadarConsole({ activeNav, setActiveNav, hubs, showT
               <QrCode className="w-4 h-4 text-blue-700" />
               <span><strong>Custody Handover:</strong> Tap "Arrived at sender" to send the sender their 10-minute handover code, then confirm it at collection. For doorstep delivery, confirm the recipient's Delivery OTP. Hub intake is completed by the hub host.</span>
             </div>
-            <span className="font-bold text-[11px] bg-blue-200 px-2 py-0.5 rounded text-blue-900">
-              GPS Geolocation Active
-            </span>
+            <button type="button" onClick={location.toggle} aria-pressed={location.enabled}
+              className="font-bold text-xs bg-blue-200 p-3 rounded text-blue-900">
+              <span aria-live="polite">{location.status}</span> · {location.enabled ? 'Turn off' : 'Enable GPS'}
+            </button>
           </div>
 
           <CustodyScanner

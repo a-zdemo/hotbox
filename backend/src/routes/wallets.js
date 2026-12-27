@@ -3,7 +3,7 @@ const router = express.Router();
 const crypto = require('crypto');
 const db = require('../config/db');
 const { authenticate } = require('../middleware/auth');
-const { creditWalletForPayment } = require('../services/walletService');
+const { confirmPayment } = require('../services/walletService');
 
 // GET /api/v1/wallets/me
 router.get('/me', authenticate, async (req, res) => {
@@ -47,25 +47,6 @@ router.get('/me', authenticate, async (req, res) => {
 });
 
 // POST /api/v1/wallets/topup (verify a gateway payment, then credit)
-router.post('/topup', authenticate, async (req, res) => {
-  const { gatewayReference } = req.body;
-  if (!gatewayReference) {
-    return res.status(400).json({ error: 'A gatewayReference is required. Complete a payment through the gateway first.' });
-  }
-
-  try {
-    const result = await creditWalletForPayment(req.user.id, gatewayReference);
-    if (result.alreadyCredited) {
-      return res.status(409).json({ error: 'This payment reference has already been credited.' });
-    }
-    res.json({
-      message: 'Wallet successfully topped up.',
-      newBalance: result.balanceAfter,
-      transaction: result.transaction
-    });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
+router.post('/topup', authenticate, confirmPayment);
 
 module.exports = router;

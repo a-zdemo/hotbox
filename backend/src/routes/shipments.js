@@ -1,3 +1,4 @@
+const { handlePurchase, SIZE_PRICES_NGN, clampQuantity } = require('../services/purchaseService');
 const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
@@ -6,12 +7,6 @@ const { authenticate, requireRoles } = require('../middleware/auth');
 const { validate, bookingSchema } = require('../middleware/validate');
 const { generateOtp, otpExpiryFromNow, OTP_EXPIRY_MINUTES } = require('../utils/otp');
 const notificationService = require('../services/notificationService');
-
-function generateTrackingCode(postcode) {
-  const cleanPostcode = (postcode || '900001').replace(/[^A-Z0-9]/gi, '').slice(0, 6);
-  const randomNum = Math.floor(1000 + Math.random() * 9000);
-  return `HBX-${cleanPostcode}-${randomNum}`;
-}
 
 // Deliver a pickup OTP to the sender through every channel we have. Returns a
 // per-channel receipt so the booking screen can tell the sender where to look.
@@ -45,19 +40,6 @@ async function deliverPickupOtp({ phone, email, otp, trackingCode, expiryMinutes
   return receipt;
 }
 
-// Dispatch fee per parcel size. Shared by the booking endpoint and the quote
-// endpoint so the wallet check before checkout never drifts from the charge.
-const SIZE_PRICES_NGN = { small: 1200.00, medium: 1600.00, large: 2400.00 };
-
-const PARCEL_QUANTITY_MIN = 1;
-const PARCEL_QUANTITY_MAX = 50;
-
-function clampQuantity(value) {
-  const parsed = Math.floor(Number(value));
-  if (!Number.isFinite(parsed)) return PARCEL_QUANTITY_MIN;
-  return Math.min(PARCEL_QUANTITY_MAX, Math.max(PARCEL_QUANTITY_MIN, parsed));
-}
-
 // GET /api/v1/shipments/quote - dispatch fee estimate for a parcel size
 router.get('/quote', authenticate, (req, res) => {
   const size = String(req.query.size || 'medium').toLowerCase();
@@ -67,123 +49,7 @@ router.get('/quote', authenticate, (req, res) => {
 });
 
 // POST /api/v1/shipments/book
-router.post('/book', authenticate, validate(bookingSchema), async (req, res) => {
-  const {
-    serviceType = 'DOOR_TO_HUB',
-    senderName,
-    senderPhone,
-    senderPostcode,
-    senderAddressText,
-    recipientName,
-    recipientPhone,
-    recipientEmail,
-    recipientPostcode,
-    recipientAddressText,
-    destinationHubId,
-    size = 'medium',
-    quantity = 1,
-    weightKg = 1.0,
-    packageDescription,
-    declaredValueNgn = 0.00
-  } = req.body;
-
-  if (!recipientName || !recipientPhone || !recipientPostcode || !senderPostcode) {
-    return res.status(400).json({ error: 'Sender and Recipient details with valid postcodes are required.' });
-  }
-
-  try {
-    const trackingCode = generateTrackingCode(destinationHubId ? recipientPostcode : senderPostcode);
-    // The pickup OTP is deliberately not issued at booking. It is minted when
-    // the assigned rider confirms arrival, so its 10-minute window covers the
-    // actual handover instead of expiring while the rider travels.
-    const deliveryOtp = generateOtp();
-    const collectionQrToken = `QR-PASS-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
-
-    // Dispatch fee is charged per parcel: unit rate multiplied by quantity.
-    const parcelQuantity = clampQuantity(quantity);
-    const unitPriceNgn = SIZE_PRICES_NGN[size] || SIZE_PRICES_NGN.medium;
-    const pricingTotal = unitPriceNgn * parcelQuantity;
-
-    const result = await db.query(
-      `INSERT INTO shipments (
-         tracking_code, service_type, sender_id, sender_name, sender_phone,
-         sender_postcode, sender_address_text, recipient_name, recipient_phone,
-         recipient_email, recipient_postcode, recipient_address_text,
-         destination_hub_id, size, quantity, weight_kg, package_description,
-         declared_value_ngn, pickup_otp, pickup_otp_expires_at, delivery_otp, collection_qr_token,
-         status, pricing_total_ngn, expires_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, 'BOOKED', $23, NOW() + INTERVAL '3 days')
-       RETURNING *`,
-      [
-        trackingCode,
-        serviceType,
-        req.user.id,
-        senderName || req.user.name,
-        senderPhone || req.user.phone,
-        senderPostcode,
-        senderAddressText || 'Sender Address',
-        recipientName,
-        recipientPhone,
-        recipientEmail || null,
-        recipientPostcode,
-        recipientAddressText || 'Recipient Destination',
-        destinationHubId || null,
-        size,
-        parcelQuantity,
-        weightKg,
-        packageDescription || 'Parcel',
-        declaredValueNgn,
-        null,
-        null,
-        deliveryOtp,
-        collectionQrToken,
-        pricingTotal
-      ]
-    );
-
-    const newShipment = result.rows[0];
-
-    // Audit debit against customer wallet if user has sufficient prepaid balance
-    try {
-      const walletRes = await db.query('SELECT * FROM wallets WHERE user_id = $1', [req.user.id]);
-      if (walletRes.rows.length > 0) {
-        const wallet = walletRes.rows[0];
-        const curBal = parseFloat(wallet.balance_ngn);
-        if (curBal >= pricingTotal) {
-          const newBal = curBal - pricingTotal;
-          await db.query(
-            'UPDATE wallets SET balance_ngn = $1, ledger_balance_ngn = $1, updated_at = NOW() WHERE id = $2',
-            [newBal, wallet.id]
-          );
-          const bookingRef = `BOOKING-${Date.now()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-          await db.query(`
-            INSERT INTO transactions (
-              wallet_id, shipment_id, transaction_type, amount_ngn, fee_ngn, net_amount_ngn,
-              balance_before_ngn, balance_after_ngn, reference, payment_gateway, gateway_reference, status, metadata
-            ) VALUES ($1, $2, 'BOOKING_PAYMENT', $3, 0.00, $3, $4, $5, $6, 'WALLET', $6, 'COMPLETED', $7)
-          `, [
-            wallet.id,
-            newShipment.id,
-            pricingTotal,
-            curBal,
-            newBal,
-            bookingRef,
-            JSON.stringify({ description: `Shipment Dispatch Booking (${trackingCode})` })
-          ]);
-        }
-      }
-    } catch (wErr) {
-      console.warn('Wallet debit warning:', wErr.message);
-    }
-
-    res.status(201).json({
-      message: 'Shipment successfully booked.',
-      shipment: newShipment
-    });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to book shipment: ' + err.message });
-  }
-});
+router.post('/book', authenticate, validate(bookingSchema), handlePurchase('booking'));
 
 // GET /api/v1/shipments/track/:trackingCode (Public & Authenticated Tracking Dossier)
 router.get('/track/:trackingCode', async (req, res) => {

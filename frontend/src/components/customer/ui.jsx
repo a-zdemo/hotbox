@@ -1,5 +1,4 @@
-import React, { useState, useEffect } from 'react';
-import { useMap } from 'react-leaflet';
+import React, { useState } from 'react';
 import { Info } from 'lucide-react';
 
 // Sleek Tooltip & InfoTooltip components with Touch & Mobile Support
@@ -73,12 +72,4 @@ export function estimateTime(km) {
   }
   const mins = Math.max(2, Math.round(num * 2.5));
   return `~${mins} min drive`;
-}
-
-export function MapRecenter({ lat, lng }) {
-  const map = useMap();
-  useEffect(() => {
-    if (lat && lng) map.setView([lat, lng], 13);
-  }, [lat, lng, map]);
-  return null;
 }

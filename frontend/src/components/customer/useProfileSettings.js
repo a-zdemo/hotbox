@@ -228,16 +228,7 @@ export function useProfileSettings({ currentUser, profile, setProfile, showToast
               }
             } catch (err) {}
           }
-          try {
-            const stored = JSON.parse(localStorage.getItem('hotbox_user') || '{}');
-            localStorage.setItem('hotbox_user', JSON.stringify({
-              ...stored,
-              name: data.user.name,
-              phone: data.user.phone,
-              email: data.user.email,
-              postcode: data.user.postcode
-            }));
-          } catch (e) {}
+
         }
         fetchCustomerData();
       } else {

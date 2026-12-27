@@ -119,11 +119,7 @@ export default function AuthScreen({ initialView = 'signin', resetToken = '', on
     setFormErrors({});
   };
 
-  const persistSession = (user, token) => {
-    localStorage.setItem('hotbox_token', token);
-    localStorage.setItem('hotbox_user', JSON.stringify(user));
-    onAuthenticated(user, token);
-  };
+
 
   const handleSignIn = async (e) => {
     e?.preventDefault();
@@ -146,7 +142,7 @@ export default function AuthScreen({ initialView = 'signin', resetToken = '', on
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Unable to sign in.');
-      persistSession(data.user, data.token);
+      onAuthenticated(data.user);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -209,7 +205,7 @@ export default function AuthScreen({ initialView = 'signin', resetToken = '', on
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Unable to create your account.');
-      persistSession(data.user, data.token);
+      onAuthenticated(data.user);
     } catch (err) {
       setError(err.message);
     } finally {

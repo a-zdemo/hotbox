@@ -10,10 +10,10 @@ class ErrorBoundary extends React.Component {
     this.state = { hasError: false, error: null };
   }
   static getDerivedStateFromError(error) {
-    return { hasError: true, error };
+    return { hasError: true, reference: crypto.randomUUID().slice(0, 8) };
   }
   componentDidCatch(error, errorInfo) {
-    console.error('Hotbox Root ErrorBoundary caught an error:', error, errorInfo);
+    console.error('Hotbox display error', this.state.reference, errorInfo.componentStack);
   }
   render() {
     if (this.state.hasError) {
@@ -23,16 +23,16 @@ class ErrorBoundary extends React.Component {
             <div className="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-400 mx-auto flex items-center justify-center text-2xl font-bold">
               !
             </div>
-            <h2 className="text-xl font-black text-emerald-300">Hotbox Portal Client Recovered</h2>
+            <h2 className="text-xl font-black text-emerald-300">We couldn’t load this page</h2>
             <p className="text-xs text-slate-300 leading-relaxed">
-              A client rendering exception was caught. Click below to refresh your local session with verified PostgreSQL data.
+              Refresh to try again. If the problem continues, give support the reference below.
             </p>
             <pre className="p-3 bg-[#062419] rounded-xl text-left text-[11px] font-mono text-emerald-300 overflow-x-auto max-h-36 border border-emerald-900/50">
-              {this.state.error?.message || String(this.state.error)}
+              Support reference {this.state.reference}
             </pre>
             <button
               onClick={() => {
-                localStorage.removeItem('hotbox_user');
+
                 window.location.reload();
               }}
               className="w-full py-2.5 px-4 bg-emerald-500 hover:bg-emerald-600 text-[#062419] rounded-xl text-xs font-bold transition shadow-lg cursor-pointer"

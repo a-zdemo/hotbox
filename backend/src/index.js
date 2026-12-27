@@ -1,4 +1,7 @@
 require('dotenv').config();
+if (!process.env.APP_BASE_URL && process.env.RENDER_EXTERNAL_URL) {
+  process.env.APP_BASE_URL = process.env.RENDER_EXTERNAL_URL;
+}
 const dns = require('dns');
 if (dns.setDefaultResultOrder) {
   dns.setDefaultResultOrder('ipv4first');
@@ -6,7 +9,7 @@ if (dns.setDefaultResultOrder) {
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
-const cors = require('cors');
+const { browserPolicy, requestContext } = require('./middleware/browser');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const db = require('./config/db');
@@ -46,21 +49,7 @@ app.use(
   })
 );
 
-// CORS: allow only trusted origins when CORS_ORIGINS is configured.
-const allowedOrigins = (process.env.CORS_ORIGINS || '')
-  .split(',')
-  .map(origin => origin.trim())
-  .filter(Boolean);
-
-app.use(cors({
-  origin: (origin, callback) => {
-    if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
-      return callback(null, true);
-    }
-    return callback(new Error('Not allowed by CORS'));
-  },
-  credentials: true
-}));
+app.use('/api', requestContext, browserPolicy());
 
 // Rate limiting: a global guard plus a stricter guard on authentication.
 const globalLimiter = rateLimit({
@@ -109,7 +98,8 @@ app.use((req, res, next) => {
     if (process.env.NODE_ENV === 'test') return;
     logger.info('request completed', {
       method: req.method,
-      url: req.originalUrl,
+      route: req.route?.path || 'unmatched',
+      requestId: req.requestId,
       statusCode: res.statusCode,
       durationMs: Date.now() - start,
       ip: req.ip
@@ -130,11 +120,11 @@ app.get('/api/health', async (req, res) => {
       version: '2.0.0-production'
     });
   } catch (err) {
-    logger.error('Database health check failed', { error: err.message });
+    logger.error('Database health check failed', { requestId: req.requestId, code: err.code });
     res.status(503).json({
       status: 'DEGRADED',
       database: 'DISCONNECTED',
-      error: err.message || String(err)
+      requestId: req.requestId
     });
   }
 });
@@ -145,7 +135,7 @@ app.get('/api/ready', async (req, res) => {
     await db.query('SELECT 1');
     res.json({ status: 'READY', timestamp: new Date().toISOString() });
   } catch (err) {
-    logger.error('Readiness check failed', { error: err.message });
+    logger.error('Readiness check failed', { requestId: req.requestId, code: err.code });
     res.status(503).json({ status: 'NOT_READY', timestamp: new Date().toISOString() });
   }
 });
@@ -219,14 +209,14 @@ if (fs.existsSync(frontendDistPath)) {
 
 // Centralized 404 handler
 app.use((req, res) => {
-  res.status(404).json({ error: `Route not found: ${req.method} ${req.originalUrl}` });
+  res.status(404).json({ error: 'Route not found' });
 });
 
 // Centralized error handler
 app.use((err, req, res, next) => {
-  logger.error('Unhandled server error', { error: err.message });
+  logger.error('Unhandled server error', { requestId: req.requestId, code: err.code });
   const status = err.status || 500;
-  const message = status === 500 ? 'Internal server error occurred.' : err.message;
+  const message = status === 413 ? 'Request too large.' : 'Request could not be processed.';
   res.status(status).json({ error: message });
 });
 

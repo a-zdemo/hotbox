@@ -22,5 +22,6 @@ AGENTS.md
 UI-IMPLEMENTATION-INSTRUCTION.txt
 /docs
 /HOTBOX-UI-References
-/.github/workflows
+/.github/workflows/*
+!/.github/workflows/ci.yml
 /.agents

@@ -12,11 +12,23 @@ const { normalizePhone, buildPhoneCandidates } = require('../lib/phone');
 
 const TOKEN_TTL = '7d';
 const RESET_TOKEN_TTL_MINUTES = 30;
-const APP_BASE_URL = (process.env.APP_BASE_URL || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
+const APP_BASE_URL = (process.env.APP_BASE_URL || process.env.RENDER_EXTERNAL_URL || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
 
 const hashPassword = (password) => bcrypt.hash(password, 10);
 
-const signToken = (user) => jwt.sign({ id: user.id, role: user.role }, JWT_SECRET, { expiresIn: TOKEN_TTL });
+const { cookieName, cookieOptions } = require('../middleware/browser');
+function issueSession(req, res, user) {
+  const web = req.headers['x-hotbox-client'] === 'web';
+  const token = jwt.sign({ id: user.id, role: user.role }, JWT_SECRET, { expiresIn: web ? '30m' : TOKEN_TTL });
+  if (!web) return { user: publicUser(user), token };
+  res.cookie(cookieName, token, { ...cookieOptions, maxAge: 30 * 60 * 1000 });
+  return { user: publicUser(user) };
+}
+
+router.post('/logout', (req, res) => {
+  res.clearCookie(cookieName, cookieOptions);
+  res.status(204).end();
+});
 
 const toSafeUser = (user) => {
   const { password_hash, ...safe } = user;
@@ -146,8 +158,7 @@ router.post('/register', validate(registerSchema), async (req, res) => {
 
       await client.query('COMMIT');
 
-      const token = signToken(newUser);
-      res.status(201).json({ user: publicUser(newUser), token });
+      res.status(201).json(issueSession(req, res, newUser));
     } catch (err) {
       await client.query('ROLLBACK');
       throw err;
@@ -206,7 +217,7 @@ router.post('/login', validate(loginSchema), async (req, res) => {
       return res.status(403).json({ error: 'This account is not active. Please contact Hotbox support.' });
     }
 
-    res.json({ user: publicUser(user), token: signToken(user) });
+    res.json(issueSession(req, res, user));
   } catch (err) {
     res.status(500).json({ error: 'We could not sign you in. Please try again.' });
   }

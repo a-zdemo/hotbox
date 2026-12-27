@@ -65,7 +65,7 @@ describe('AuthScreen', () => {
 
     const session = onAuthenticated.mock.calls[0][0];
     expect(session.name).toBe('Test Customer');
-    expect(localStorage.getItem('hotbox_token')).toBe('tok-1');
+    expect(localStorage.getItem('hotbox_token')).toBeNull();
   });
 
   it('shows the server error message when sign-in fails', async () => {

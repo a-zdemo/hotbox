@@ -1,16 +1,17 @@
+const { handlePurchase } = require('../../services/purchaseService');
 const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
 const db = require('../../config/db');
 const { authenticate } = require('../../middleware/auth');
 const notificationService = require('../../services/notificationService');
-const { normalizePostcode, resolvePostcode } = require('../../services/postcodeService');
+const { resolvePostcode } = require('../../services/postcodeService');
 const { parseBoxNumber } = require('../../utils/boxNumber');
 const digitalBoxService = require('../../services/digitalBoxService');
 const legacyBoxLinkService = require('../../services/legacyBoxLinkService');
 const legacyBoxReviewMailer = require('../../services/legacyBoxReviewMailer');
 const settingsService = require('../../services/settingsService');
-const { normalizePhone } = require('../../lib/phone');
+const { updateProfile } = require('../../services/profileService');
 const { generateOtp, otpExpiryFromNow } = require('../../utils/otp');
 // GET /api/v1/customer/profile
 router.get('/profile', authenticate, async (req, res) => {
@@ -83,127 +84,11 @@ router.get('/profile', authenticate, async (req, res) => {
 });
 
 // PUT /api/v1/customer/profile
-router.put('/profile', authenticate, async (req, res) => {
-  const { name, email, phone, postcode, notification_preferences, privacy_settings } = req.body;
+router.put('/profile', authenticate, async (req, res, next) => {
   try {
-    const normalizedPhone = phone ? normalizePhone(phone) : null;
-    const existingRes = await db.query('SELECT phone, email, postcode FROM users WHERE id = $1', [req.user.id]);
-    const currUser = existingRes.rows[0] || {};
-
-    let phoneVerifiedUpdate = null;
-    if (normalizedPhone && currUser.phone && normalizedPhone !== currUser.phone) {
-      phoneVerifiedUpdate = false;
-    }
-    let emailVerifiedUpdate = null;
-    if (email && currUser.email && email !== currUser.email) {
-      emailVerifiedUpdate = false;
-    }
-
-    const normalized = postcode ? normalizePostcode(postcode) : null;
-    const cleanPostcode = normalized ? (normalized.isNdaps ? normalized.formatted : normalized.code) : (postcode ? postcode.toString().trim() : null);
-
-    const result = await db.query(`
-      UPDATE users
-      SET name = COALESCE($1, name),
-          email = COALESCE($2, email),
-          phone = COALESCE($3, phone),
-          postcode = CASE WHEN $4::text IS NOT NULL THEN $4 ELSE postcode END,
-          notification_preferences = COALESCE($5, notification_preferences),
-          privacy_settings = COALESCE($6, privacy_settings),
-          is_phone_verified = CASE WHEN $7::boolean IS NOT NULL THEN $7 ELSE is_phone_verified END,
-          is_email_verified = CASE WHEN $8::boolean IS NOT NULL THEN $8 ELSE is_email_verified END,
-          updated_at = NOW()
-      WHERE id = $9
-      RETURNING id, name, phone, email, role, status, postcode, notification_preferences, privacy_settings, is_phone_verified, is_email_verified, created_at
-    `, [name, email, normalizedPhone, cleanPostcode, notification_preferences, privacy_settings, phoneVerifiedUpdate, emailVerifiedUpdate, req.user.id]);
-
-    const updatedUser = result.rows[0];
-
-    // Fetch joined NDAPS metadata
-    if (updatedUser?.postcode) {
-      const pcRes = await resolvePostcode(updatedUser.postcode);
-      if (pcRes) {
-        updatedUser.postcode_neighbourhood = pcRes.neighbourhood;
-        updatedUser.postcode_lga = pcRes.lga;
-        updatedUser.postcode_state = pcRes.state;
-        updatedUser.postcode_description = pcRes.description;
-        updatedUser.postcode_zone = pcRes.zone;
-        updatedUser.ndaps_code = pcRes.postcode;
-        updatedUser.legacy_code = pcRes.legacy_postcode;
-        updatedUser.display = pcRes.display;
-        updatedUser.compact = pcRes.compact;
-      }
-    }
-
-    // Auto-Forwarding & Dual-Party Reroute: Trigger if customer updated their residential postcode
-    if (cleanPostcode && currUser.postcode && cleanPostcode !== currUser.postcode) {
-      try {
-        const inFlight = await db.query(
-          `SELECT * FROM shipments 
-           WHERE (recipient_phone = $1 OR (recipient_email = $2 AND recipient_email IS NOT NULL))
-             AND status IN ('BOOKED', 'IN_TRANSIT_TO_HUB', 'STORED_IN_BAY', 'PICKED_UP_FROM_SENDER')`,
-          [currUser.phone, currUser.email || null]
-        );
-
-        for (const ship of inFlight.rows) {
-          await db.query(
-            `UPDATE shipments 
-             SET recipient_postcode = $1, 
-                 recipient_address_text = COALESCE($2, recipient_address_text),
-                 updated_at = NOW() 
-             WHERE id = $3`,
-            [cleanPostcode, updatedUser.postcode_neighbourhood ? `${updatedUser.postcode_neighbourhood}, ${updatedUser.postcode_state || ''}` : null, ship.id]
-          );
-
-          await db.query(`
-            INSERT INTO custody_ledger (shipment_id, actor_id, handover_type, verification_method, notes)
-            VALUES ($1, $2, 'RELOCATION_REROUTE', 'HOTBOX_P_O_BOX', $3)
-          `, [
-            ship.id,
-            req.user.id,
-            `Automated mail rerouting from ${currUser.postcode} to ${cleanPostcode} triggered by resident address relocation.`
-          ]);
-
-          await notificationService.dispatchDualPartyRerouteAlert({
-            shipment: ship,
-            oldPostcode: currUser.postcode,
-            newPostcode: cleanPostcode,
-            reason: 'Resident address relocation update on Hotbox',
-            reroutedBy: updatedUser.name
-          });
-        }
-
-        // Record the forwarding trail in the registry so the history survives
-        // independently of the user row. Relocation also moves any standing
-        // certificate out of ACTIVE so it can no longer be presented as proof
-        // of residence at the old address; the holder revalidates on the next
-        // cycle rather than holding a silently false credential.
-        const box = await digitalBoxService.getDigitalBoxByUserId(req.user.id);
-        if (box) {
-          await digitalBoxService.addRelocation(box.id, {
-            oldPostcode: currUser.postcode,
-            oldAddress: currUser.postcode_neighbourhood || 'Previous Residence',
-            newPostcode: cleanPostcode,
-            newAddress: updatedUser.postcode_neighbourhood || 'New Verified Address',
-            phone: updatedUser.phone,
-            changedAt: new Date().toISOString()
-          });
-        }
-        await digitalBoxService.markCertificatesMoved(req.user.id, 'RELOCATION');
-        await db.query(
-          `INSERT INTO notifications (user_id, title, message, type, is_read, created_at)
-           VALUES ($1, 'Delivery address updated', 'Your mail now follows your new postcode. Revalidate your Proof of Address certificate to keep it current.', 'SYSTEM_NOTICE', FALSE, NOW())`,
-          [req.user.id]
-        );
-      } catch (rerouteErr) {
-        console.warn('[RelocationReroute] Auto-reroute error:', rerouteErr.message);
-      }
-    }
-
-    res.json({ message: 'Profile updated successfully', user: updatedUser });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+    const user = await updateProfile(req.user.id, req.body);
+    res.json({ message: 'Profile updated successfully', user });
+  } catch (error) { next(error); }
 });
 
 // PUT /api/v1/customer/notification-preferences
@@ -472,69 +357,7 @@ router.get('/digital-box', authenticate, async (req, res) => {
 });
 
 // POST /api/v1/customer/renew-digital-box
-router.post('/renew-digital-box', authenticate, async (req, res) => {
-  const annualFee = digitalBoxService.ANNUAL_FEE_NGN;
-  try {
-    const walletRes = await db.query('SELECT * FROM wallets WHERE user_id = $1', [req.user.id]);
-    let wallet = walletRes.rows[0];
-    if (!wallet) {
-      const wCreate = await db.query('INSERT INTO wallets (user_id, balance_ngn, ledger_balance_ngn) VALUES ($1, 0, 0) RETURNING *', [req.user.id]);
-      wallet = wCreate.rows[0];
-    }
-
-    const curBal = parseFloat(wallet.balance_ngn || 0);
-    if (curBal < annualFee) {
-      return res.status(400).json({
-        error: `Insufficient prepaid wallet balance for annual renewal (₦${annualFee.toFixed(2)} required). Please top up your wallet.`,
-        required: annualFee,
-        currentBalance: curBal
-      });
-    }
-
-    const newBal = curBal - annualFee;
-    await db.query('UPDATE wallets SET balance_ngn = $1, ledger_balance_ngn = $1, updated_at = NOW() WHERE id = $2', [newBal, wallet.id]);
-
-    const ref = `RENEW-PBOX-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    await db.query(`
-      INSERT INTO transactions (
-        wallet_id, transaction_type, amount_ngn, fee_ngn, net_amount_ngn, balance_before_ngn,
-        balance_after_ngn, reference, payment_gateway, gateway_reference, status, metadata
-      ) VALUES ($1, 'BOOKING_PAYMENT', $2, 0.00, $2, $3, $4, $5, 'WALLET', $5, 'COMPLETED', $6)
-    `, [
-      wallet.id,
-      annualFee,
-      curBal,
-      newBal,
-      ref,
-      JSON.stringify({ description: 'Annual Hotbox Digital P.O. Box & Address Forwarding Subscription Renewal (365 Days)' })
-    ]);
-
-    const box = await digitalBoxService.getDigitalBoxByUserId(req.user.id);
-    if (!box) {
-      return res.status(409).json({ error: 'No Digital P.O. Box to renew. Activate one first.' });
-    }
-    if (box.status === 'CANCELLED') {
-      return res.status(409).json({ error: 'This Digital P.O. Box was cancelled and cannot be renewed. Please contact Hotbox support.' });
-    }
-    const renewed = await digitalBoxService.renewBox(box.id, { pricePaidNgn: annualFee });
-    const newExpiresAt = new Date(renewed.expires_at).toISOString();
-
-    await db.query(`
-      INSERT INTO notifications (user_id, title, message, type, is_read, created_at)
-      VALUES ($1, 'Digital P.O. Box Renewed Successfully', 'Your Digital P.O. Box subscription and proof-of-address network anchor is active for 365 days.', 'SYSTEM_NOTICE', FALSE, NOW())
-    `, [req.user.id]);
-
-    res.json({
-      message: 'Hotbox Digital P.O. Box renewed successfully for 12 months.',
-      expiresAt: newExpiresAt,
-      daysRemaining: 365,
-      newBalance: newBal,
-      reference: ref
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.post('/renew-digital-box', authenticate, handlePurchase('renewDigitalBox'));
 
 // POST /api/v1/customer/link-legacy-box
 // Creates a verification request. The old number is not linked until NIPOST
@@ -630,93 +453,7 @@ router.post('/legacy-box-request/withdraw', authenticate, async (req, res) => {
 });
 
 // POST /api/v1/customer/request-ground-truthing
-router.post('/request-ground-truthing', authenticate, async (req, res) => {
-  try {
-    const userRes = await db.query('SELECT * FROM users WHERE id = $1', [req.user.id]);
-    const user = userRes.rows[0];
-    if (!user) return res.status(404).json({ error: 'User not found' });
-
-    const box = await digitalBoxService.getDigitalBoxByUserId(user.id);
-    const certificate = await digitalBoxService.getActiveCertificateForUser(user.id);
-    const isRenewal = Boolean(certificate) || Boolean(box && box.is_ground_truth_verified);
-    const fees = await settingsService.getDigitalBoxFees();
-    const verificationFee = isRenewal ? fees.revalidationFeeNgn : fees.doorwayInspectionFeeNgn;
-
-    const walletRes = await db.query('SELECT * FROM wallets WHERE user_id = $1', [req.user.id]);
-    let wallet = walletRes.rows[0];
-    if (!wallet) {
-      const wCreate = await db.query('INSERT INTO wallets (user_id, balance_ngn, ledger_balance_ngn) VALUES ($1, 0, 0) RETURNING *', [req.user.id]);
-      wallet = wCreate.rows[0];
-    }
-
-    const curBal = parseFloat(wallet.balance_ngn || 0);
-    if (curBal < verificationFee) {
-      return res.status(400).json({
-        error: `Insufficient prepaid wallet balance for ${isRenewal ? 'certificate revalidation' : 'physical ground-truthing'} (₦${verificationFee.toFixed(2)} required). Please top up your wallet.`,
-        required: verificationFee,
-        currentBalance: curBal
-      });
-    }
-
-    const newBal = curBal - verificationFee;
-    await db.query('UPDATE wallets SET balance_ngn = $1, ledger_balance_ngn = $1, updated_at = NOW() WHERE id = $2', [newBal, wallet.id]);
-
-    const ref = `GROUND-TRUTH-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    await db.query(`
-      INSERT INTO transactions (
-        wallet_id, transaction_type, amount_ngn, fee_ngn, net_amount_ngn, balance_before_ngn,
-        balance_after_ngn, reference, payment_gateway, gateway_reference, status, metadata
-      ) VALUES ($1, 'BOOKING_PAYMENT', $2, 0.00, $2, $3, $4, $5, 'WALLET', $5, 'COMPLETED', $6)
-    `, [
-      wallet.id,
-      verificationFee,
-      curBal,
-      newBal,
-      ref,
-      JSON.stringify({
-        description: isRenewal
-          ? 'Proof of Address Certificate Revalidation & Geofenced Doorway Validation'
-          : 'Physical Ground-Truthing Field Inspection & Geofenced Doorway Validation'
-      })
-    ]);
-
-    // Geocode the address under inspection so the record can later be opened in
-    // a map application for mail delivery.
-    const pcRes = await db.query(
-      'SELECT lat, lng FROM postcode_cache WHERE postcode = $1 OR ndaps_code = $1 OR legacy_code = $1 LIMIT 1',
-      [user.postcode]
-    );
-    const geo = pcRes.rows[0] || {};
-
-    // The inspection is queued for an accredited officer. Verification is only
-    // granted once the resulting dossier is reviewed and approved.
-    await db.query(`
-      INSERT INTO verification_records
-        (entity_type, entity_id, track, document_type, document_number, status, lat, lng, captured_at)
-      VALUES ('user', $1, 'TRACK_A_ADDRESS', 'PHYSICAL_INSPECTION_REPORT', $2, 'PENDING', $3, $4, NOW())
-    `, [
-      req.user.id,
-      box ? box.box_number : (user.postcode || null),
-      geo.lat != null ? Number(geo.lat) : null,
-      geo.lng != null ? Number(geo.lng) : null
-    ]);
-
-    await db.query(`
-      INSERT INTO notifications (user_id, title, message, type, is_read, created_at)
-      VALUES ($1, 'Ground-Truthing Inspection Requested', 'Your physical address inspection has been ordered. Your Proof of Address is issued once the inspection report is approved.', 'KYC_APPROVAL', FALSE, NOW())
-    `, [req.user.id]);
-
-    res.json({
-      message: 'Ground-Truthing inspection ordered. Your address will be verified once the inspection report is reviewed.',
-      isGroundTruthVerified: false,
-      status: 'PENDING',
-      newBalance: newBal,
-      reference: ref
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.post('/request-ground-truthing', authenticate, handlePurchase('requestGroundTruth'));
 
 // POST /api/v1/customer/request-otp
 router.post('/request-otp', authenticate, async (req, res) => {
@@ -838,108 +575,7 @@ router.post('/reset-verification', authenticate, async (req, res) => {
 // Activation is the only path that issues a number. It requires a currently
 // valid Proof of Address certificate and charges the annual fee from the
 // customer's prepaid wallet, unless an administrator has configured a trial.
-router.post('/digital-box/activate', authenticate, async (req, res) => {
-  try {
-    const existing = await digitalBoxService.getDigitalBoxByUserId(req.user.id);
-    if (existing && existing.status === 'CANCELLED') {
-      return res.status(409).json({
-        error: 'This Digital P.O. Box was cancelled and cannot be reactivated. Please contact Hotbox support.'
-      });
-    }
-    if (existing) {
-      return res.json({
-        message: 'Your Digital P.O. Box is already active.',
-        alreadyActive: true,
-        boxNumber: existing.box_number,
-        expiresAt: existing.expires_at ? new Date(existing.expires_at).toISOString() : null
-      });
-    }
-
-    const certificate = await digitalBoxService.getActiveCertificateForUser(req.user.id);
-    if (!certificate) {
-      return res.status(409).json({
-        error: 'A validated Proof of Address is required before a Digital P.O. Box can be issued. Request doorway verification first.',
-        reason: 'POA_REQUIRED'
-      });
-    }
-
-    const fees = await settingsService.getDigitalBoxFees();
-    const annualFee = fees.annualSubscriptionFeeNgn;
-    const trialDays = Math.max(0, Number(fees.freeTrialDays) || 0);
-    const price = trialDays > 0 ? 0 : annualFee;
-
-    const walletRes = await db.query('SELECT * FROM wallets WHERE user_id = $1', [req.user.id]);
-    let wallet = walletRes.rows[0];
-    if (!wallet) {
-      const created = await db.query('INSERT INTO wallets (user_id, balance_ngn, ledger_balance_ngn) VALUES ($1, 0, 0) RETURNING *', [req.user.id]);
-      wallet = created.rows[0];
-    }
-
-    const currentBalance = parseFloat(wallet.balance_ngn || 0);
-    if (currentBalance < price) {
-      return res.status(400).json({
-        error: `Insufficient prepaid wallet balance to activate your Digital P.O. Box (₦${price.toFixed(2)} required). Please top up your wallet.`,
-        required: price,
-        currentBalance,
-        reason: 'INSUFFICIENT_FUNDS'
-      });
-    }
-
-    const newBalance = currentBalance - price;
-    await db.query('UPDATE wallets SET balance_ngn = $1, ledger_balance_ngn = $1, updated_at = NOW() WHERE id = $2', [newBalance, wallet.id]);
-
-    let reference = null;
-    if (price > 0) {
-      reference = `BOX-ACT-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-      await db.query(`
-        INSERT INTO transactions (
-          wallet_id, transaction_type, amount_ngn, fee_ngn, net_amount_ngn, balance_before_ngn,
-          balance_after_ngn, reference, payment_gateway, gateway_reference, status, metadata
-        ) VALUES ($1, 'BOOKING_PAYMENT', $2, 0.00, $2, $3, $4, $5, 'WALLET', $5, 'COMPLETED', $6)
-      `, [
-        wallet.id,
-        price,
-        currentBalance,
-        newBalance,
-        reference,
-        JSON.stringify({ description: 'Hotbox Digital P.O. Box Annual Subscription (365 Days)' })
-      ]);
-    }
-
-    const lengthDays = trialDays > 0 ? trialDays : digitalBoxService.BOX_TTL_DAYS;
-    const box = await digitalBoxService.issueDigitalBox({
-      userId: req.user.id,
-      poaCertificateId: certificate.id,
-      issuedBy: trialDays > 0 ? 'TRIAL' : 'USER',
-      source: 'CUSTOMER_ACTIVATION',
-      pricePaidNgn: price,
-      lengthDays
-    });
-
-    await db.query(`
-      INSERT INTO notifications (user_id, title, message, type, is_read, created_at)
-      VALUES ($1, 'Digital P.O. Box Activated', $2, 'SYSTEM_NOTICE', FALSE, NOW())
-    `, [
-      req.user.id,
-      `Your Digital P.O. Box ${box.box_number} is active. Mail sent to it now reaches you and follows you when you relocate.`
-    ]);
-
-    res.status(201).json({
-      message: trialDays > 0
-        ? `Your Digital P.O. Box is active on a ${trialDays}-day trial.`
-        : 'Your Digital P.O. Box is active.',
-      boxNumber: box.box_number,
-      expiresAt: box.expires_at ? new Date(box.expires_at).toISOString() : null,
-      daysRemaining: trialDays > 0 ? trialDays : 365,
-      pricePaidNgn: price,
-      isTrial: trialDays > 0,
-      newBalance,
-      reference
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.post('/digital-box/activate', authenticate, handlePurchase('activateDigitalBox'));
 
 // POST /api/v1/customer/digital-box/cancel
 // Cancelling stops resolution immediately. Numbers are never recycled, so a
