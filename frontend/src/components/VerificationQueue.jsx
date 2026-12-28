@@ -1,3 +1,4 @@
+import useDebouncedSearch from '../lib/useDebouncedSearch';
 import { apiFetch } from '../lib/api';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -45,6 +46,7 @@ export default function VerificationQueue({ onSelectShipment }) {
   const [statusFilter, setStatusFilter] = useState('PENDING'); // 'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL'
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const search = useDebouncedSearch(searchQuery, 300);
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
@@ -66,7 +68,7 @@ export default function VerificationQueue({ onSelectShipment }) {
       const params = new URLSearchParams();
       if (statusFilter !== 'ALL') params.append('status', statusFilter);
       if (selectedCategory !== 'ALL') params.append('track', selectedCategory);
-      if (searchQuery.trim()) params.append('search', searchQuery.trim());
+      if (search) params.append('search', search);
 
       const res = await apiFetch(`/api/v1/verification/queue?${params.toString()}`, {
         headers: {
@@ -87,15 +89,7 @@ export default function VerificationQueue({ onSelectShipment }) {
 
   useEffect(() => {
     fetchQueue();
-  }, [statusFilter, selectedCategory]);
-
-  // Debounced search
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchQueue();
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [statusFilter, selectedCategory, search]);
 
   // Dismiss notice
   useEffect(() => {

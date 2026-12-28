@@ -11,7 +11,7 @@ function mockFetch() {
         ok: true,
         json: async () => ({
           users: [
-            { id: 'u1', name: 'Obedson Uchenna', role: 'super_admin', email: 'obedsonfield@gmail.com', phone: '+2349063085415', status: 'active' },
+            { id: 'u1', name: 'Test Administrator', role: 'super_admin', email: 'admin@example.invalid', phone: '+2348000000001', status: 'active' },
             { id: 'u2', name: 'Adaeze Okoro', role: 'compliance_officer', email: 'adaeze@example.com', phone: '+2348030000000', status: 'active' }
           ],
           count: 2
@@ -29,14 +29,14 @@ describe('TeamPanel', () => {
   });
 
   it('lists provisioned staff and their roles', async () => {
-    render(<TeamPanel currentUser={{ id: 'u1', name: 'Obedson Uchenna', role: 'super_admin' }} showToast={() => {}} />);
+    render(<TeamPanel currentUser={{ id: 'u1', name: 'Test Administrator', role: 'super_admin' }} showToast={() => {}} />);
     await waitFor(() => expect(screen.getByText('Team & Access')).toBeInTheDocument());
-    expect(screen.getByText('Adaeze Okoro')).toBeInTheDocument();
+    expect(await screen.findByText('Adaeze Okoro')).toBeInTheDocument();
     expect(screen.getAllByText('Compliance officer').length).toBeGreaterThan(0);
   });
 
   it('opens the add team member form limited to provisionable roles', async () => {
-    render(<TeamPanel currentUser={{ id: 'u1', name: 'Obedson Uchenna', role: 'super_admin' }} showToast={() => {}} />);
+    render(<TeamPanel currentUser={{ id: 'u1', name: 'Test Administrator', role: 'super_admin' }} showToast={() => {}} />);
     await waitFor(() => expect(screen.getByText('Add team member')).toBeInTheDocument());
     fireEvent.click(screen.getByText('Add team member'));
     expect(await screen.findByText('Staff roles are provisioned here and can never be self-assigned.')).toBeInTheDocument();
@@ -94,7 +94,7 @@ describe('TeamPanel onboarding email', () => {
 
   it('confirms the set-password instructions were emailed', async () => {
     mockCreateFetch({ emailSent: true });
-    render(<TeamPanel currentUser={{ id: 'u1', name: 'Obedson Uchenna', role: 'super_admin' }} showToast={() => {}} />);
+    render(<TeamPanel currentUser={{ id: 'u1', name: 'Test Administrator', role: 'super_admin' }} showToast={() => {}} />);
     await waitFor(() => expect(screen.getByText('Add team member')).toBeInTheDocument());
     fireEvent.click(screen.getByText('Add team member'));
 
@@ -106,7 +106,7 @@ describe('TeamPanel onboarding email', () => {
 
   it('warns and can resend when the onboarding email fails', async () => {
     mockCreateFetch({ emailSent: false });
-    render(<TeamPanel currentUser={{ id: 'u1', name: 'Obedson Uchenna', role: 'super_admin' }} showToast={() => {}} />);
+    render(<TeamPanel currentUser={{ id: 'u1', name: 'Test Administrator', role: 'super_admin' }} showToast={() => {}} />);
     await waitFor(() => expect(screen.getByText('Add team member')).toBeInTheDocument());
     fireEvent.click(screen.getByText('Add team member'));
 

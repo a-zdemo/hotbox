@@ -1,3 +1,4 @@
+import useDebouncedSearch from '../lib/useDebouncedSearch';
 import { apiFetch } from '../lib/api';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -32,6 +33,7 @@ export default function RiderManagement({ onSelectShipment }) {
   // Filters
   const [activeTab, setActiveTab] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const search = useDebouncedSearch(searchQuery);
   const [selectedVehicle, setSelectedVehicle] = useState('ALL');
   const [selectedCompany, setSelectedCompany] = useState('ALL');
   const [copiedKey, setCopiedKey] = useState(null);
@@ -56,7 +58,7 @@ export default function RiderManagement({ onSelectShipment }) {
     try {
       const params = new URLSearchParams();
       if (activeTab !== 'ALL') params.append('status', activeTab);
-      if (searchQuery.trim()) params.append('search', searchQuery.trim());
+      if (search) params.append('search', search);
       if (selectedVehicle !== 'ALL') params.append('vehicle_type', selectedVehicle);
       if (selectedCompany !== 'ALL') params.append('courier_id', selectedCompany);
 
@@ -81,16 +83,7 @@ export default function RiderManagement({ onSelectShipment }) {
   useEffect(() => {
     setCurrentPage(1);
     fetchRiders();
-  }, [activeTab, selectedVehicle, selectedCompany]);
-
-  // Debounced search
-  useEffect(() => {
-    const handler = setTimeout(() => {
-      setCurrentPage(1);
-      fetchRiders();
-    }, 350);
-    return () => clearTimeout(handler);
-  }, [searchQuery]);
+  }, [activeTab, selectedVehicle, selectedCompany, search]);
 
   // Copy helper
   const handleCopy = (text, key, e) => {

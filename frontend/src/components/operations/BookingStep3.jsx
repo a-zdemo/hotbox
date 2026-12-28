@@ -66,7 +66,8 @@ export default function BookingStep3({ booking }) {
                       <div className="flex items-center gap-2 shrink-0">
                         <button
                           type="button"
-                          onClick={() => handleQuantityChange(quantity - 1)}
+                          aria-label="Remove one parcel"
+              onClick={() => handleQuantityChange(quantity - 1)}
                           disabled={quantity <= PARCEL_QUANTITY_MIN}
                           className="w-8 h-8 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer"
                         >
@@ -75,7 +76,8 @@ export default function BookingStep3({ booking }) {
                         <span className="w-10 text-center text-sm font-black text-slate-900">{quantity}</span>
                         <button
                           type="button"
-                          onClick={() => handleQuantityChange(quantity + 1)}
+                          aria-label="Add one parcel"
+              onClick={() => handleQuantityChange(quantity + 1)}
                           disabled={quantity >= PARCEL_QUANTITY_MAX}
                           className="w-8 h-8 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer"
                         >

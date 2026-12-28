@@ -1,3 +1,4 @@
+import useDebouncedSearch from '../../lib/useDebouncedSearch';
 import { useState, useEffect, useMemo } from 'react';
 import { apiFetch } from '../../lib/api';
 
@@ -21,6 +22,7 @@ export default function useHubDirectory() {
   // Filters
   const [activeTab, setActiveTab] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const search = useDebouncedSearch(searchQuery);
   const [selectedState, setSelectedState] = useState('ALL');
   const [capacityFilter, setCapacityFilter] = useState('ALL');
   const [intakeFilter, setIntakeFilter] = useState('ALL');
@@ -45,7 +47,7 @@ export default function useHubDirectory() {
     try {
       const params = new URLSearchParams();
       if (activeTab !== 'ALL') params.append('status', activeTab);
-      if (searchQuery.trim()) params.append('search', searchQuery.trim());
+      if (search) params.append('search', search);
       if (selectedState !== 'ALL') params.append('state', selectedState);
       if (capacityFilter !== 'ALL') params.append('capacity', capacityFilter);
 
@@ -75,15 +77,7 @@ export default function useHubDirectory() {
 
   useEffect(() => {
     fetchHubs();
-  }, [activeTab, selectedState, capacityFilter, intakeFilter]);
-
-  // Handle Search Debounce
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchHubs();
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [activeTab, selectedState, capacityFilter, intakeFilter, search]);
 
   // Copy to clipboard helper
   const handleCopy = (text, key) => {

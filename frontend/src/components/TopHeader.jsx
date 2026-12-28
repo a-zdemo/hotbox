@@ -22,6 +22,9 @@ export default function TopHeader({
   const [unreadCount, setUnreadCount] = useState(0);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
 
+  const [markingRead, setMarkingRead] = useState(false);
+  const [readError, setReadError] = useState('');
+
   const dropdownRef = useRef(null);
   const notifRef = useRef(null);
 
@@ -66,13 +69,18 @@ export default function TopHeader({
   }, [currentUser]);
 
   const handleMarkAllRead = async () => {
+    setMarkingRead(true);
+    setReadError('');
     try {
-      const headers = {};
-
-      await apiFetch('/api/v1/notifications/mark-all-read', { method: 'PUT', headers });
+      const res = await apiFetch('/api/v1/notifications/mark-all-read', { method: 'PUT' });
+      if (!res.ok) throw new Error('Unable to update inbox');
       setUnreadCount(0);
       setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
-    } catch (e) {}
+    } catch {
+      setReadError('Could not mark notifications as read. Please try again.');
+    } finally {
+      setMarkingRead(false);
+    }
   };
 
   const currentPortalMeta = PORTALS.find(p => p.id === activePortal) || PORTALS[0];
@@ -224,6 +232,7 @@ export default function TopHeader({
                 {unreadCount > 0 && (
                   <button
                     type="button"
+                    disabled={markingRead}
                     onClick={handleMarkAllRead}
                     className="text-[11px] text-emerald-700 hover:text-emerald-800 font-bold flex items-center space-x-1"
                   >
@@ -234,6 +243,7 @@ export default function TopHeader({
               </div>
 
               <div className="max-h-80 overflow-y-auto divide-y divide-slate-50">
+                {readError && <p role="alert" className="p-3 text-xs text-rose-700">{readError}</p>}
                 {notifications.length === 0 ? (
                   <div className="p-6 text-center text-xs text-slate-400">
                     No notifications yet.

@@ -16,24 +16,27 @@ export function useProfileSettings({ currentUser, profile, setProfile, showToast
   const [isResolvingPostcode, setIsResolvingPostcode] = useState(false);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const [savingPreferences, setSavingPreferences] = useState(false);
   const [geoLoading, setGeoLoading] = useState(false);
 
   const handleToggleNotification = async (channel, enabled) => {
     const currentPrefs = profile?.notification_preferences || { inapp: true, email: true, sms: false, whatsapp: false };
     const updated = { ...currentPrefs, [channel]: enabled };
-    setProfile(prev => ({ ...prev, notification_preferences: updated }));
+    setSavingPreferences(true);
     try {
       const res = await apiFetch('/api/v1/customer/notification-preferences', {
         method: 'PUT',
         headers: getAuthHeaders(),
         body: JSON.stringify(updated)
       });
-      if (res.ok) {
-        const costStr = (channel === 'inapp' || channel === 'email') ? 'Free (₦0.00)' : channel === 'sms' ? '₦20.00/SMS' : '₦35.00/WhatsApp';
-        showToast(`${channel.toUpperCase()} alerts ${enabled ? 'activated' : 'deactivated'} [${costStr}]`);
-      }
+      if (!res.ok) throw new Error('Preferences were not saved');
+      setProfile(prev => ({ ...prev, notification_preferences: updated }));
+      const costStr = (channel === 'inapp' || channel === 'email') ? 'Free (₦0.00)' : channel === 'sms' ? '₦20.00/SMS' : '₦35.00/WhatsApp';
+      showToast(`${channel.toUpperCase()} alerts ${enabled ? 'activated' : 'deactivated'} [${costStr}]`);
     } catch (err) {
       showToast('Failed to update preferences', 'error');
+    } finally {
+      setSavingPreferences(false);
     }
   };
 
@@ -66,53 +69,40 @@ export function useProfileSettings({ currentUser, profile, setProfile, showToast
   };
 
   const handleToggleLocationPrivacy = async (enabled) => {
-    const currentPrivacy = profile?.privacy_settings || { shareLocation: false, allowAnalytics: true };
-    if (enabled) {
-      if (!navigator.geolocation) {
-        showToast('Geolocation is not supported by your browser', 'error');
-        return;
+    if (enabled && !navigator.geolocation) {
+      showToast('Geolocation is not supported by your browser', 'error');
+      return;
+    }
+    setGeoLoading(true);
+    try {
+      let coords;
+      if (enabled) {
+        try {
+          const position = await new Promise((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 10000 });
+          });
+          coords = { lat: position.coords.latitude, lng: position.coords.longitude };
+        } catch {
+          showToast('Could not get your location. Check location permission and try again.', 'error');
+          return;
+        }
       }
-      setGeoLoading(true);
-      navigator.geolocation.getCurrentPosition(
-        async (position) => {
-          const liveLat = position.coords.latitude;
-          const liveLng = position.coords.longitude;
-          setCoords({ lat: liveLat, lng: liveLng });
-          const updatedPrivacy = { ...currentPrivacy, shareLocation: true, coords: { lat: liveLat, lng: liveLng } };
-          setProfile(prev => ({ ...prev, privacy_settings: updatedPrivacy }));
-          setGeoLoading(false);
-          try {
-            await apiFetch('/api/v1/customer/profile', {
-              method: 'PUT',
-              headers: getAuthHeaders(),
-              body: JSON.stringify({ privacy_settings: updatedPrivacy })
-            });
-            showToast(`GPS captured (${liveLat.toFixed(4)}, ${liveLng.toFixed(4)})! Hubs re-ranked.`);
-          } catch (err) {
-            console.error(err);
-          }
-        },
-        async (err) => {
-          setGeoLoading(false);
-          console.warn('Geolocation error:', err.message);
-          showToast(`Browser GPS prompt: ${err.message}. Please allow location access.`, 'error');
-        },
-        { enableHighAccuracy: true, timeout: 10000 }
-      );
-    } else {
-      const updatedPrivacy = { ...currentPrivacy, shareLocation: false };
-      setProfile(prev => ({ ...prev, privacy_settings: updatedPrivacy }));
-      setCoords({ lat: 9.0772, lng: 7.4990 }); // Default Abuja
-      try {
-        await apiFetch('/api/v1/customer/profile', {
-          method: 'PUT',
-          headers: getAuthHeaders(),
-          body: JSON.stringify({ privacy_settings: updatedPrivacy })
-        });
-        showToast('Location privacy enabled. Using standard hub coordinates.');
-      } catch (err) {
-        console.error(err);
-      }
+      const privacy = { ...(profile?.privacy_settings || { allowAnalytics: true }), shareLocation: enabled };
+      if (enabled) privacy.coords = coords;
+      else delete privacy.coords;
+      const res = await apiFetch('/api/v1/customer/profile', {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ privacy_settings: privacy })
+      });
+      if (!res.ok) throw new Error('Privacy settings were not saved');
+      setProfile(prev => ({ ...prev, privacy_settings: privacy }));
+      setCoords(coords || { lat: 9.0772, lng: 7.4990 });
+      showToast(enabled ? 'Location updated. Hubs re-ranked.' : 'Location sharing is off.');
+    } catch {
+      showToast('Could not save location sharing. Please try again.', 'error');
+    } finally {
+      setGeoLoading(false);
     }
   };
 
@@ -270,7 +260,7 @@ export function useProfileSettings({ currentUser, profile, setProfile, showToast
 
   return {
     profileForm, setProfileForm, postcodeDetails, isResolvingPostcode,
-    isSavingProfile, copiedId, geoLoading, testRerouteLoading, testRerouteResult,
+    isSavingProfile, copiedId, geoLoading, savingPreferences, testRerouteLoading, testRerouteResult,
     handlePostcodeChange, handleSelectQuickRelocation, handleSaveProfile,
     handleCopyId, handleToggleNotification, handleTestRerouteAlert,
     handleToggleLocationPrivacy

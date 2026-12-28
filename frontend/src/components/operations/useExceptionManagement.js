@@ -1,3 +1,4 @@
+import useDebouncedSearch from '../../lib/useDebouncedSearch';
 import { useState, useEffect, useMemo } from 'react';
 import { apiFetch } from '../../lib/api';
 
@@ -22,6 +23,7 @@ export default function useExceptionManagement() {
   const [activeTab, setActiveTab] = useState('ALL');
   const [severityFilter, setSeverityFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const search = useDebouncedSearch(searchQuery, 300);
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
@@ -52,7 +54,7 @@ export default function useExceptionManagement() {
       const params = new URLSearchParams();
       if (activeTab !== 'ALL') params.append('tab', activeTab);
       if (severityFilter !== 'ALL') params.append('severity', severityFilter);
-      if (searchQuery.trim()) params.append('search', searchQuery.trim());
+      if (search) params.append('search', search);
 
       const res = await apiFetch(`/api/v1/operations/exceptions?${params.toString()}`);
       if (!res.ok) throw new Error(`HTTP Error: ${res.status}`);
@@ -72,15 +74,7 @@ export default function useExceptionManagement() {
 
   useEffect(() => {
     fetchExceptions();
-  }, [activeTab, severityFilter]);
-
-  // Debounced search
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchExceptions();
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [activeTab, severityFilter, search]);
 
   // Auto-dismiss notification
   useEffect(() => {

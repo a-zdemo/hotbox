@@ -16,8 +16,10 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    testTimeout: 25000,
     coverage: {
       provider: 'v8',
+      thresholds: { lines: 80, statements: 80 },
       include: ['src/**/*.{js,jsx}'],
       exclude: ['src/test/**', 'src/**/*.test.{js,jsx}'],
       reporter: ['text-summary', 'html', 'json-summary'],

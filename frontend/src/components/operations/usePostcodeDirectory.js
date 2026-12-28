@@ -1,3 +1,4 @@
+import useDebouncedSearch from '../../lib/useDebouncedSearch';
 import { useState, useEffect, useMemo } from 'react';
 import { apiFetch } from '../../lib/api';
 
@@ -21,6 +22,7 @@ export default function usePostcodeDirectory() {
   // Filters
   const [activeTab, setActiveTab] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const search = useDebouncedSearch(searchQuery);
   const [selectedState, setSelectedState] = useState('ALL');
   const [copiedKey, setCopiedKey] = useState(null);
 
@@ -52,7 +54,7 @@ export default function usePostcodeDirectory() {
     try {
       const params = new URLSearchParams();
       if (activeTab !== 'ALL') params.append('status', activeTab);
-      if (searchQuery.trim()) params.append('search', searchQuery.trim());
+      if (search) params.append('search', search);
       if (selectedState !== 'ALL') params.append('state', selectedState);
 
       const res = await apiFetch(`/api/v1/operations/postcodes/directory?${params.toString()}`);
@@ -77,14 +79,7 @@ export default function usePostcodeDirectory() {
     if (!lookupResult) {
       runLookup('FC-01-A05-FK-05');
     }
-  }, [activeTab, selectedState]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchDirectory();
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [activeTab, selectedState, search]);
 
   const handleCopy = (text, key) => {
     navigator.clipboard.writeText(text);

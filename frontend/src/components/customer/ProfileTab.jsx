@@ -13,7 +13,7 @@ export default function ProfileTab({
 }) {
   const {
     profileForm, setProfileForm, postcodeDetails, isResolvingPostcode,
-    isSavingProfile, geoLoading, testRerouteLoading, testRerouteResult,
+    isSavingProfile, geoLoading, savingPreferences, testRerouteLoading, testRerouteResult,
     handlePostcodeChange, handleSelectQuickRelocation, handleSaveProfile,
     handleToggleNotification, handleTestRerouteAlert, handleToggleLocationPrivacy
   } = settings;
@@ -509,6 +509,7 @@ export default function ProfileTab({
                     <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
                       <input
                         type="checkbox"
+                        disabled={savingPreferences}
                         checked={Boolean(profile?.notification_preferences?.inapp ?? true)}
                         onChange={(e) => handleToggleNotification('inapp', e.target.checked)}
                         className="sr-only peer"
@@ -533,6 +534,7 @@ export default function ProfileTab({
                     <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
                       <input
                         type="checkbox"
+                        disabled={savingPreferences}
                         checked={Boolean(profile?.notification_preferences?.email ?? true)}
                         onChange={(e) => handleToggleNotification('email', e.target.checked)}
                         className="sr-only peer"
@@ -557,6 +559,7 @@ export default function ProfileTab({
                     <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
                       <input
                         type="checkbox"
+                        disabled={savingPreferences}
                         checked={Boolean(profile?.notification_preferences?.sms ?? false)}
                         onChange={(e) => handleToggleNotification('sms', e.target.checked)}
                         className="sr-only peer"
@@ -581,6 +584,7 @@ export default function ProfileTab({
                     <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
                       <input
                         type="checkbox"
+                        disabled={savingPreferences}
                         checked={Boolean(profile?.notification_preferences?.whatsapp ?? false)}
                         onChange={(e) => handleToggleNotification('whatsapp', e.target.checked)}
                         className="sr-only peer"

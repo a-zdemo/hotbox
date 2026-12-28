@@ -118,7 +118,10 @@ database queries and external providers. The integration suite uses a
 disposable PostgreSQL database, including concurrent contact verification.
 
 In frontend, `npm run test:coverage` produces a separate V8 report in
-`coverage/`. CI uploads this report without enforcing a frontend threshold.
+`coverage/`. CI enforces 80% aggregate line and statement coverage and
+uploads the report for seven days. Branch and function coverage are reported
+separately. The browser tests use jsdom and simulated API responses. They do
+not send live payments, messages or parcel requests.
 
 ## Database rollout
 

@@ -1,3 +1,4 @@
+import useDebouncedSearch from '../lib/useDebouncedSearch';
 import { apiFetch } from '../lib/api';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -127,6 +128,7 @@ export default function ShipmentManagement({ onSelectShipment, onNewShipment }) 
   // Filter and search state
   const [activeTab, setActiveTab] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const search = useDebouncedSearch(searchQuery);
   const [selectedHub, setSelectedHub] = useState('ALL');
   const [selectedService, setSelectedService] = useState('ALL');
   const [copiedCode, setCopiedCode] = useState(null);
@@ -157,7 +159,7 @@ export default function ShipmentManagement({ onSelectShipment, onNewShipment }) 
     try {
       const params = new URLSearchParams();
       if (activeTab !== 'ALL') params.append('status', activeTab);
-      if (searchQuery.trim()) params.append('search', searchQuery.trim());
+      if (search) params.append('search', search);
       if (selectedHub !== 'ALL') params.append('hub_id', selectedHub);
 
       const res = await apiFetch(`/api/v1/operations/active-shipments?${params.toString()}`);
@@ -186,16 +188,7 @@ export default function ShipmentManagement({ onSelectShipment, onNewShipment }) 
   useEffect(() => {
     setCurrentPage(1);
     fetchShipments();
-  }, [activeTab, selectedHub]);
-
-  // Debounced live search
-  useEffect(() => {
-    const handler = setTimeout(() => {
-      setCurrentPage(1);
-      fetchShipments();
-    }, 350);
-    return () => clearTimeout(handler);
-  }, [searchQuery]);
+  }, [activeTab, selectedHub, search]);
 
   // Copy tracking code
   const handleCopyCode = (code, e) => {
