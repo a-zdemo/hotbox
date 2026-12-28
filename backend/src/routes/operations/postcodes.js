@@ -292,6 +292,11 @@ router.get('/postcodes/:code/catchment', async (req, res) => {
     }
 
     // Dynamic resolution if code conforms to NDAPS standard but not pre-cached
+    if (!postRow && normalized.isLegacy) {
+      // Six-digit codes have no NDAPS segments from which to derive a location.
+      return res.status(404).json({ error: 'No catchment was found for this legacy postcode.' });
+    }
+
     if (!postRow) {
       const stateName = stateInfo ? stateInfo.name : 'NIGERIA';
       const lat = stateInfo ? stateInfo.lat : 9.0765;

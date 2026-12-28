@@ -5,7 +5,9 @@ const path = require('node:path');
 const recovery = process.argv.includes('--recovery');
 const unitOnly = process.argv.includes('--unit');
 const args = ['--test', '--experimental-test-coverage'];
+if (!recovery) args.push('--test-coverage-include=src/**/*.js');
 if (!unitOnly) args.push('--test-coverage-lines=80');
+if (!unitOnly && !recovery) args.push('--test-coverage-functions=80', '--test-coverage-branches=80');
 if (recovery) {
   for (const file of ['scripts/migrate.js', 'src/services/walletService.js',
     'src/services/purchaseService.js', 'src/services/profileService.js', 'src/lib/money.js']) {

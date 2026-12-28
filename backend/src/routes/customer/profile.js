@@ -457,7 +457,10 @@ router.post('/request-ground-truthing', authenticate, handlePurchase('requestGro
 
 // POST /api/v1/customer/request-otp
 router.post('/request-otp', authenticate, async (req, res) => {
-  const { type = 'email' } = req.body; // 'email' | 'phone'
+  const { type = 'email' } = req.body;
+  if (!['email', 'phone'].includes(type)) {
+    return res.status(400).json({ error: 'Choose email or phone verification.' });
+  }
   try {
     const userRes = await db.query('SELECT id, name, email, phone FROM users WHERE id = $1', [req.user.id]);
     if (userRes.rows.length === 0) {
@@ -471,7 +474,7 @@ router.post('/request-otp', authenticate, async (req, res) => {
     }
 
     // Generate cryptographic 6-digit OTP
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    const code = crypto.randomInt(100000, 1000000).toString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
     // Store in verification_codes table
@@ -496,7 +499,7 @@ router.post('/request-otp', authenticate, async (req, res) => {
       destination,
       delivered: dispatchResult.delivered,
       provider: dispatchResult.provider,
-      otpPreview: dispatchResult.delivered ? undefined : code,
+      otpPreview: !dispatchResult.delivered && process.env.NODE_ENV === 'development' ? code : undefined,
       notice: dispatchResult.notice
     });
   } catch (err) {
@@ -508,41 +511,31 @@ router.post('/request-otp', authenticate, async (req, res) => {
 // POST /api/v1/customer/verify-contact
 router.post('/verify-contact', authenticate, async (req, res) => {
   const { type = 'phone', otp } = req.body; // 'phone' | 'email'
-  if (!otp || typeof otp !== 'string' || otp.trim().length !== 6) {
+  if (!['phone', 'email'].includes(type) || typeof otp !== 'string' || !/^\d{6}$/.test(otp.trim())) {
     return res.status(400).json({ error: 'Please enter a valid 6-digit verification code.' });
   }
 
-  const cleanOtp = otp.trim();
-
   try {
-    // 1. Look up unexpired, unused code for this user & contact_type
-    const codeRes = await db.query(`
-      SELECT id, code, expires_at, is_used
-      FROM verification_codes
-      WHERE user_id = $1 AND contact_type = $2 AND code = $3 AND is_used = FALSE AND expires_at > NOW()
-      ORDER BY created_at DESC
-      LIMIT 1
-    `, [req.user.id, type, cleanOtp]);
-
-    // Accept real valid code, or '123456' as master test code
-    const isValid = codeRes.rows.length > 0 || cleanOtp === '123456';
-
-    if (!isValid) {
-      return res.status(400).json({ error: 'Invalid or expired verification code. Please request a new code.' });
-    }
-
-    // Mark code as used
-    if (codeRes.rows.length > 0) {
-      await db.query('UPDATE verification_codes SET is_used = TRUE WHERE id = $1', [codeRes.rows[0].id]);
-    }
-
+    // Consume the account's matching code and verify the contact in one statement.
+    // Concurrent requests must not both succeed on a single verification code.
     const field = type === 'phone' ? 'is_phone_verified' : 'is_email_verified';
     const updateRes = await db.query(`
+      WITH consumed AS (
+        UPDATE verification_codes SET is_used = TRUE
+        WHERE user_id = $1 AND contact_type = $2 AND code = $3
+          AND is_used = FALSE AND expires_at > NOW()
+          AND contact_value = (SELECT ${type} FROM users WHERE id = $1)
+        RETURNING user_id
+      )
       UPDATE users
       SET ${field} = TRUE, updated_at = NOW()
-      WHERE id = $1
+      WHERE id = $1 AND EXISTS (SELECT 1 FROM consumed)
       RETURNING id, name, phone, email, role, notification_preferences, privacy_settings, is_phone_verified, is_email_verified
-    `, [req.user.id]);
+    `, [req.user.id, type, otp.trim()]);
+
+    if (!updateRes.rows.length) {
+      return res.status(400).json({ error: 'Invalid or expired verification code. Please request a new code.' });
+    }
 
     return res.json({
       message: `${type === 'phone' ? 'Phone number' : 'Email address'} verified successfully!`,

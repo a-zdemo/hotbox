@@ -25,3 +25,4 @@ UI-IMPLEMENTATION-INSTRUCTION.txt
 /.github/workflows/*
 !/.github/workflows/ci.yml
 /.agents
+/frontend/coverage/

@@ -111,9 +111,14 @@ empty PostgreSQL database on localhost. This creates a test storage schema,
 applies migrations, exercises the legacy upgrade and mocks Paystack.
 Use a new database each run. Never point this test at Supabase.
 The recovery suite enforces 80% aggregate line coverage across migration,
-money, wallet, purchase and profile code. Run `npm run test:coverage`
-to enforce the same threshold across the unit suite. Full unit coverage
-is still below that target.
+money, wallet, purchase and profile code. In backend, run `npm run test:coverage`
+to enforce 80% each for lines, branches and functions across loaded source
+files. The unit suite uses local HTTP requests with test doubles for storage,
+database queries and external providers. The integration suite uses a
+disposable PostgreSQL database, including concurrent contact verification.
+
+In frontend, `npm run test:coverage` produces a separate V8 report in
+`coverage/`. CI uploads this report without enforcing a frontend threshold.
 
 ## Database rollout
 
@@ -127,10 +132,14 @@ is still below that target.
    confirmed, use `npm run migrate -- --baseline=20` once. For a verified
    version 19 installation use 19 instead. The runner converts legacy
    roles before enforcing the replacement constraint in step 20.
-4. Run migrate again and verify no new entries. Check payment_intents exists.
+4. Apply migration 22 before deploying the contact verification routes.
+   Check that the backend can write verification_codes with row security
+   enabled. Configure and test email and SMS delivery in staging. Only local
+   development can show a fallback code if delivery fails.
+5. Run migrate again and verify no new entries. Check payment_intents exists.
    Finish reconciling outstanding pre-upgrade checkouts before switching
    traffic. Never infer a missing intent's owner from the payment email.
-5. Rehearse a checkout with test keys and a signed test webhook in staging.
+6. Rehearse a checkout with test keys and a signed test webhook in staging.
    Confirm one wallet credit and one purchase, including after a reload.
    A credited receipt can be resumed by reference without a new top-up.
    Enable live traffic only after checking the receipt and wallet ledger.

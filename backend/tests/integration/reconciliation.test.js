@@ -42,7 +42,7 @@ test('migrations, payment delivery and recovery', async t => {
     await client.query('CREATE SCHEMA storage; CREATE TABLE storage.buckets (id text PRIMARY KEY, name text, public boolean, file_size_limit bigint, allowed_mime_types text[])');
     assert.equal((await migrate(client, { through: 19 })).length, 19);
     await client.query("INSERT INTO users(id,role,name,phone,email) VALUES ($1,'courier_company','Test Partner',$2,'payer@example.invalid')", [payer, phone(2)]);
-    assert.equal((await migrate(client)).length, 2);
+    assert.equal((await migrate(client)).length, 3);
     assert.deepEqual(await migrate(client), []);
   } finally { client.release(); }
   assert.equal((await one('SELECT role FROM users WHERE id=$1',[payer])).role, 'logistics_partner');
@@ -111,6 +111,21 @@ test('migrations, payment delivery and recovery', async t => {
       method: 'POST', body, headers: { 'Content-Type': 'application/json', ...headers }
     });
     const browser = { 'x-user-id': owner, 'X-Hotbox-Client': 'web', Origin: process.env.APP_BASE_URL };
+    await ctx.test('verification consumes one current code under concurrent submission', async () => {
+      const otp = require('node:crypto').randomInt(100000, 1000000).toString();
+      const verify = () => post('customer/verify-contact', JSON.stringify({ type: 'phone', otp }), browser);
+      await query(`INSERT INTO verification_codes(user_id,contact_type,contact_value,code,expires_at)
+        VALUES ($1,'phone',$2,$3,now()+interval '10 minutes'),
+               ($1,'phone',$4,$3,now()-interval '1 minute')`, [owner, phone(2), otp, phone(1)]);
+      assert.equal((await verify()).status, 400);
+      await query(`INSERT INTO verification_codes(user_id,contact_type,contact_value,code,expires_at)
+        VALUES ($1,'phone',$2,$3,now()+interval '10 minutes')`, [owner, phone(1), otp]);
+      const attempts = await Promise.all([verify(), verify()]);
+      assert.deepEqual(attempts.map(r => r.status).sort(), [200, 400]);
+      assert.equal((await verify()).status, 400);
+      assert.equal((await one('SELECT is_phone_verified FROM users WHERE id=$1', [owner])).is_phone_verified, true);
+      assert.equal((await one('SELECT count(*)::int AS n FROM verification_codes WHERE is_used')).n, 1);
+    });
     const checkout = await post('payments/checkout', JSON.stringify({
       amountNgn: '5000.01', email: 'payer@example.invalid'
     }), browser);
