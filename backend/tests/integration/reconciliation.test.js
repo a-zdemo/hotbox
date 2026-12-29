@@ -42,7 +42,27 @@ test('migrations, payment delivery and recovery', async t => {
     await client.query('CREATE SCHEMA storage; CREATE TABLE storage.buckets (id text PRIMARY KEY, name text, public boolean, file_size_limit bigint, allowed_mime_types text[])');
     assert.equal((await migrate(client, { through: 19 })).length, 19);
     await client.query("INSERT INTO users(id,role,name,phone,email) VALUES ($1,'courier_company','Test Partner',$2,'payer@example.invalid')", [payer, phone(2)]);
-    assert.equal((await migrate(client)).length, 3);
+    assert.equal((await migrate(client, { through: 22 })).length, 3);
+    await t.test('direct access to Hotbox is denied while backend writes remain available', async () => {
+      await client.query(`
+        CREATE TABLE support_tickets (id uuid PRIMARY KEY);
+        GRANT ALL ON users, shipments, support_tickets, hosts, parcels, parcel_events TO PUBLIC;
+        GRANT ALL ON SEQUENCE hub_application_ref_seq, digital_box_number_seq TO PUBLIC;
+      `);
+      assert.deepEqual(await migrate(client), ['23_backend_only_access.sql']);
+      const unprotected = await client.query(`
+        SELECT relname FROM pg_class
+        WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r','p') AND NOT relrowsecurity
+      `);
+      assert.deepEqual(unprotected.rows, []);
+      const grants = await client.query(`
+        SELECT c.relname, a.privilege_type FROM pg_class c
+        CROSS JOIN LATERAL aclexplode(c.relacl) a
+        WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r','p','v','S')
+          AND (a.grantee = 0 OR a.grantee IN (SELECT oid FROM pg_roles WHERE rolname IN ('anon','authenticated')))
+      `);
+      assert.deepEqual(grants.rows, []);
+    });
     assert.deepEqual(await migrate(client), []);
   } finally { client.release(); }
   assert.equal((await one('SELECT role FROM users WHERE id=$1',[payer])).role, 'logistics_partner');
